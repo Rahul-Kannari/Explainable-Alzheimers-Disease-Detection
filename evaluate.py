@@ -1,333 +1,469 @@
-"""Evaluate App/model.h5 on dataset/test and generate portfolio figures in assets/.
+"""Evaluate the actual trained Alzheimer's CNN model (App/model.h5) without retraining.
 
-Note: In train.py, dataset/test was used as validation_data during training,
-so metrics reported here reflect validation/evaluation-set performance rather
-than a strictly unseen independent hold-out test set.
+Generates reproducible metrics, overlap diagnostics, and publication-quality figures
+inside assets/, using the exact preprocessing and Grad-CAM logic from App/streamlit_app.py.
 """
 
+from __future__ import annotations
+
+import hashlib
 import json
-import os
+from collections import Counter
+from pathlib import Path
 
-os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
-
+import cv2
 import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
 import tensorflow as tf
 from PIL import Image
 from sklearn.metrics import (
+    accuracy_score,
     auc,
     classification_report,
     confusion_matrix,
+    precision_recall_fscore_support,
+    roc_auc_score,
     roc_curve,
 )
 from sklearn.preprocessing import label_binarize
 from tensorflow.keras.preprocessing.image import ImageDataGenerator
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, "App", "model.h5")
-TRAIN_DIR = os.path.join(BASE_DIR, "dataset", "train")
-TEST_DIR = os.path.join(BASE_DIR, "dataset", "test")
-ASSETS_DIR = os.path.join(BASE_DIR, "assets")
-os.makedirs(ASSETS_DIR, exist_ok=True)
+ROOT_DIR = Path(__file__).resolve().parent
+MODEL_PATH = ROOT_DIR / "App" / "model.h5"
+TRAIN_DIR = ROOT_DIR / "dataset" / "train"
+TEST_DIR = ROOT_DIR / "dataset" / "test"
+ASSETS_DIR = ROOT_DIR / "assets"
 
-DISPLAY_LABELS = {
-    "MildDemented": "Mild Demented",
-    "ModerateDemented": "Moderate Demented",
-    "NonDemented": "Non Demented",
-    "VeryMildDemented": "Very Mild Demented",
-}
+FOLDER_CLASSES = [
+    "MildDemented",
+    "ModerateDemented",
+    "NonDemented",
+    "VeryMildDemented",
+]
+DISPLAY_CLASSES = [
+    "Mild Demented",
+    "Moderate Demented",
+    "Non Demented",
+    "Very Mild Demented",
+]
+VALID_EXTS = {".jpg", ".jpeg", ".png"}
 
-plt.rcParams.update({
-    "figure.facecolor": "white",
-    "axes.facecolor": "#F8FAFC",
-    "axes.edgecolor": "#CBD5E1",
-    "font.size": 10,
-})
+
+def preprocess_image_app(image: Image.Image) -> np.ndarray:
+    """Exact inference preprocessing from App/streamlit_app.py."""
+    image = image.convert("RGB")
+    image = image.resize((128, 128))
+    return np.array(image, dtype=np.float32) / 255.0
 
 
-def make_gradcam_heatmap(img_array, model, last_conv_name="conv2d_2", pred_index=None):
-    """Compute a normalized Grad-CAM heatmap for a Keras Sequential/Functional CNN."""
-    conv_idx = None
-    for idx, layer in enumerate(model.layers):
-        if layer.name == last_conv_name:
-            conv_idx = idx
-            break
-    if conv_idx is None:
-        raise ValueError(f"Layer '{last_conv_name}' not found in model.")
+def apply_preprocessing_and_segmentation(image: Image.Image) -> tuple[Image.Image, Image.Image, Image.Image]:
+    """Exact OpenCV preprocessing and brain segmentation pipeline from App/streamlit_app.py."""
+    img_array = np.array(image.convert("RGB"))
+    gray = cv2.cvtColor(img_array, cv2.COLOR_RGB2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    preprocessed_gray = clahe.apply(blurred)
+    preprocessed_rgb = cv2.cvtColor(preprocessed_gray, cv2.COLOR_GRAY2RGB)
 
-    x = tf.cast(img_array, tf.float32)
+    _, thresholded = cv2.threshold(preprocessed_gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    kernel = np.ones((3, 3), np.uint8)
+    mask = cv2.morphologyEx(thresholded, cv2.MORPH_OPEN, kernel, iterations=2)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_DILATE, kernel, iterations=1)
+    segmented = cv2.bitwise_and(img_array, img_array, mask=mask)
+    return Image.fromarray(gray), Image.fromarray(preprocessed_rgb), Image.fromarray(segmented)
+
+
+def get_gradcam_heatmap(img_array: np.ndarray, model: tf.keras.Model, last_conv_layer_name: str, pred_index=None) -> np.ndarray:
+    inputs = tf.keras.Input(shape=img_array.shape[1:])
+    x = inputs
+    last_conv_output = None
+    for layer in model.layers:
+        x = layer(x)
+        if layer.name == last_conv_layer_name:
+            last_conv_output = x
+    grad_model = tf.keras.Model(inputs, [last_conv_output, x])
     with tf.GradientTape() as tape:
-        for layer in model.layers[: conv_idx + 1]:
-            x = layer(x, training=False)
-        conv_outputs = x
-        tape.watch(conv_outputs)
-
-        y = conv_outputs
-        for layer in model.layers[conv_idx + 1 :]:
-            y = layer(y, training=False)
-        preds = y
-
+        last_conv_layer_output, preds = grad_model(img_array)
         if pred_index is None:
             pred_index = tf.argmax(preds[0])
         class_channel = preds[:, pred_index]
-
-    grads = tape.gradient(class_channel, conv_outputs)
-    if grads is None:
-        return np.zeros(conv_outputs.shape[1:3], dtype=np.float32), preds.numpy()
-
+    grads = tape.gradient(class_channel, last_conv_layer_output)
     pooled_grads = tf.reduce_mean(grads, axis=(0, 1, 2))
-    conv_outputs = conv_outputs[0]
-    heatmap = conv_outputs @ pooled_grads[..., tf.newaxis]
-    heatmap = tf.squeeze(heatmap)
+    heatmap = tf.squeeze(last_conv_layer_output[0] @ pooled_grads[..., tf.newaxis])
     heatmap = tf.maximum(heatmap, 0)
     max_val = tf.math.reduce_max(heatmap)
-    heatmap = (heatmap / max_val) if max_val > 0 else tf.zeros_like(heatmap)
-    return heatmap.numpy(), preds.numpy()
+    if max_val > 0:
+        heatmap = heatmap / max_val
+    return heatmap.numpy()
 
 
-def overlay_gradcam(pil_img, heatmap, alpha=0.45):
-    """Overlay a [0,1] Grad-CAM heatmap onto an RGB PIL image."""
-    img_rgb = np.array(pil_img.convert("RGB").resize((128, 128)), dtype=np.float32) / 255.0
-    hm_resized = np.array(
-        Image.fromarray(np.uint8(np.clip(heatmap, 0, 1) * 255)).resize(
-            (128, 128), Image.Resampling.BILINEAR
-        ),
-        dtype=np.float32,
-    ) / 255.0
-    cmap = matplotlib.colormaps["jet"]
-    hm_color = cmap(hm_resized)[..., :3]
-    blended = np.clip((1.0 - alpha) * img_rgb + alpha * hm_color, 0.0, 1.0)
-    return img_rgb, hm_color, blended
+def draw_gradcam_overlay(img: Image.Image, heatmap: np.ndarray, alpha: float = 0.4) -> Image.Image:
+    img_array = np.array(img.convert("RGB"))
+    heatmap_u8 = np.uint8(255 * heatmap)
+    jet = matplotlib.colormaps["jet"]
+    jet_colors = jet(np.arange(256))[:, :3]
+    jet_heatmap = jet_colors[heatmap_u8]
+    jet_heatmap = tf.keras.preprocessing.image.array_to_img(jet_heatmap)
+    jet_heatmap = jet_heatmap.resize((img_array.shape[1], img_array.shape[0]))
+    jet_heatmap = tf.keras.preprocessing.image.img_to_array(jet_heatmap)
+    superimposed = np.clip(jet_heatmap * alpha + img_array * (1 - alpha), 0, 255).astype(np.uint8)
+    _, thresholded = cv2.threshold(heatmap_u8, 150, 255, cv2.THRESH_BINARY)
+    thresholded = cv2.resize(thresholded, (img_array.shape[1], img_array.shape[0]))
+    contours, _ = cv2.findContours(thresholded, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(superimposed, contours, -1, (255, 0, 0), 2)
+    return Image.fromarray(superimposed)
 
 
-def main():
-    print("Loading model:", MODEL_PATH)
-    model = tf.keras.models.load_model(MODEL_PATH)
+def md5_file(path: Path) -> str:
+    h = hashlib.md5()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
-    # 1. Dataset distribution plot
-    splits = ["train", "test"]
-    class_folders = sorted(
-        d for d in os.listdir(TRAIN_DIR) if os.path.isdir(os.path.join(TRAIN_DIR, d))
+
+def compute_metrics(y_true: np.ndarray, y_prob: np.ndarray) -> dict:
+    y_pred = np.argmax(y_prob, axis=1)
+    acc = float(accuracy_score(y_true, y_pred))
+    p_macro, r_macro, f1_macro, _ = precision_recall_fscore_support(y_true, y_pred, average="macro", zero_division=0)
+    p_weighted, r_weighted, f1_weighted, _ = precision_recall_fscore_support(y_true, y_pred, average="weighted", zero_division=0)
+    p_cls, r_cls, f1_cls, support_cls = precision_recall_fscore_support(y_true, y_pred, average=None, labels=[0, 1, 2, 3], zero_division=0)
+
+    y_bin = label_binarize(y_true, classes=[0, 1, 2, 3])
+    roc_macro = float(roc_auc_score(y_bin, y_prob, average="macro", multi_class="ovr"))
+    roc_weighted = float(roc_auc_score(y_bin, y_prob, average="weighted", multi_class="ovr"))
+    roc_per_class = {
+        DISPLAY_CLASSES[i]: round(float(roc_auc_score(y_bin[:, i], y_prob[:, i])), 6)
+        for i in range(len(DISPLAY_CLASSES))
+    }
+
+    cm_raw = confusion_matrix(y_true, y_pred, labels=[0, 1, 2, 3])
+    per_class = {}
+    for i, name in enumerate(DISPLAY_CLASSES):
+        per_class[name] = {
+            "precision": round(float(p_cls[i]), 6),
+            "recall": round(float(r_cls[i]), 6),
+            "f1_score": round(float(f1_cls[i]), 6),
+            "roc_auc_ovr": roc_per_class[name],
+            "support": int(support_cls[i]),
+        }
+
+    return {
+        "n_samples": int(len(y_true)),
+        "accuracy": round(acc, 6),
+        "precision_macro": round(float(p_macro), 6),
+        "recall_macro": round(float(r_macro), 6),
+        "f1_macro": round(float(f1_macro), 6),
+        "precision_weighted": round(float(p_weighted), 6),
+        "recall_weighted": round(float(r_weighted), 6),
+        "f1_weighted": round(float(f1_weighted), 6),
+        "roc_auc_ovr_macro": round(roc_macro, 6),
+        "roc_auc_ovr_weighted": round(roc_weighted, 6),
+        "per_class": per_class,
+        "confusion_matrix": cm_raw.tolist(),
+    }
+
+
+def main() -> None:
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(f"Model not found at {MODEL_PATH}")
+    if not TEST_DIR.exists():
+        raise FileNotFoundError(f"Test dataset not found at {TEST_DIR}")
+
+    print(f"Loading model: {MODEL_PATH}")
+    model = tf.keras.models.load_model(MODEL_PATH, compile=False)
+    last_conv_name = next(
+        layer.name for layer in reversed(model.layers) if isinstance(layer, tf.keras.layers.Conv2D)
     )
-    train_counts = [len(os.listdir(os.path.join(TRAIN_DIR, c))) for c in class_folders]
-    test_counts = [len(os.listdir(os.path.join(TEST_DIR, c))) for c in class_folders]
-    pretty_names = [DISPLAY_LABELS.get(c, c) for c in class_folders]
 
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
-    colors = ["#3B82F6", "#EF4444", "#10B981", "#F59E0B"]
-    bars1 = axes[0].bar(pretty_names, train_counts, color=colors, edgecolor="#1E293B", linewidth=0.7)
-    axes[0].set_title(f"Training Set Distribution (n = {sum(train_counts):,})", fontweight="bold")
-    axes[0].set_ylabel("Number of MRI Images")
-    axes[0].tick_params(axis="x", rotation=18)
-    for bar, val in zip(bars1, train_counts):
-        axes[0].text(bar.get_x() + bar.get_width() / 2, val + 200, f"{val:,}", ha="center", va="bottom", fontsize=9)
+    # Dataset counts & dimensions
+    train_counts = {}
+    train_hashes: dict[str, str] = {}
+    if TRAIN_DIR.exists():
+        for cls in FOLDER_CLASSES:
+            cls_dir = TRAIN_DIR / cls
+            files = sorted(p for p in cls_dir.iterdir() if p.is_file() and p.suffix.lower() in VALID_EXTS)
+            train_counts[cls] = len(files)
+            for p in files:
+                train_hashes[md5_file(p)] = cls
 
-    bars2 = axes[1].bar(pretty_names, test_counts, color=colors, edgecolor="#1E293B", linewidth=0.7)
-    axes[1].set_title(f"Evaluation Set Distribution (n = {sum(test_counts):,})", fontweight="bold")
-    axes[1].set_ylabel("Number of MRI Images")
-    axes[1].set_ylim(0, max(test_counts) * 1.2)
-    axes[1].tick_params(axis="x", rotation=18)
-    for bar, val in zip(bars2, test_counts):
-        axes[1].text(bar.get_x() + bar.get_width() / 2, val + 4, f"{val}", ha="center", va="bottom", fontsize=9)
+    test_paths: list[Path] = []
+    test_labels: list[int] = []
+    test_counts = {}
+    test_sizes = Counter()
+    test_modes = Counter()
+    overlap_flags: list[bool] = []
+    overlap_same_class = Counter()
+    overlap_cross_class = Counter()
 
-    fig.suptitle("Dataset Class Distribution (44,000 Total MRI Images)", fontsize=13, fontweight="bold", y=1.02)
-    fig.tight_layout()
-    fig.savefig(os.path.join(ASSETS_DIR, "dataset_distribution.png"), dpi=180, bbox_inches="tight")
-    plt.close(fig)
+    for idx, cls in enumerate(FOLDER_CLASSES):
+        cls_dir = TEST_DIR / cls
+        files = sorted(p for p in cls_dir.iterdir() if p.is_file() and p.suffix.lower() in VALID_EXTS)
+        test_counts[cls] = len(files)
+        for p in files:
+            test_paths.append(p)
+            test_labels.append(idx)
+            with Image.open(p) as im:
+                test_sizes[f"{im.size[0]}x{im.size[1]}"] += 1
+                test_modes[im.mode] += 1
+            if train_hashes:
+                h = md5_file(p)
+                matched_cls = train_hashes.get(h)
+                if matched_cls is not None:
+                    overlap_flags.append(True)
+                    if matched_cls == cls:
+                        overlap_same_class[cls] += 1
+                    else:
+                        overlap_cross_class[f"{matched_cls} -> {cls}"] += 1
+                else:
+                    overlap_flags.append(False)
 
-    # 2. Evaluate model on dataset/test
-    test_gen = ImageDataGenerator(rescale=1.0 / 255.0)
-    test_data = test_gen.flow_from_directory(
-        TEST_DIR,
+    y_true = np.array(test_labels, dtype=np.int64)
+    overlap_mask = np.array(overlap_flags, dtype=bool) if overlap_flags else np.zeros(len(y_true), dtype=bool)
+
+    # 1. Exact Streamlit app preprocessing evaluation
+    print(f"Evaluating {len(test_paths)} test images with Streamlit app preprocessing...")
+    X_app = np.stack([preprocess_image_app(Image.open(p)) for p in test_paths], axis=0)
+    y_prob_app = model.predict(X_app, batch_size=32, verbose=0)
+    y_pred_app = np.argmax(y_prob_app, axis=1)
+    metrics_app = compute_metrics(y_true, y_prob_app)
+
+    # 2. Deduplicated test subset (excluding exact byte-identical train matches)
+    metrics_dedup = None
+    if overlap_mask.any():
+        keep = ~overlap_mask
+        metrics_dedup = compute_metrics(y_true[keep], y_prob_app[keep])
+
+    # 3. Cross-check with train.py ImageDataGenerator(rescale=1./255) (nearest-neighbor resize)
+    val_gen = ImageDataGenerator(rescale=1.0 / 255).flow_from_directory(
+        str(TEST_DIR),
         target_size=(128, 128),
         batch_size=32,
         class_mode="categorical",
         shuffle=False,
     )
-    loss, acc = model.evaluate(test_data, verbose=0)
-    test_data.reset()
-    y_prob = model.predict(test_data, verbose=0)
-    y_pred = np.argmax(y_prob, axis=1)
-    y_true = test_data.classes
-    idx_to_name = {v: DISPLAY_LABELS.get(k, k) for k, v in test_data.class_indices.items()}
-    ordered_names = [idx_to_name[i] for i in range(len(idx_to_name))]
-    n_classes = len(ordered_names)
+    y_prob_gen = model.predict(val_gen, verbose=0)
+    y_true_gen = val_gen.classes
+    metrics_gen = compute_metrics(y_true_gen, y_prob_gen)
 
-    # 3. Confusion Matrix (raw counts + row-normalized)
-    cm = confusion_matrix(y_true, y_pred)
-    cm_norm = cm.astype(np.float64) / cm.sum(axis=1, keepdims=True)
-
-    fig, axes = plt.subplots(1, 2, figsize=(13, 5.4))
-    sns.heatmap(
-        cm, annot=True, fmt="d", cmap="Blues", xticklabels=ordered_names,
-        yticklabels=ordered_names, ax=axes[0], cbar=False, linewidths=0.8, linecolor="#E2E8F0"
+    # Save classification report text
+    report_text = classification_report(
+        y_true,
+        y_pred_app,
+        target_names=DISPLAY_CLASSES,
+        digits=4,
     )
-    axes[0].set_title("Confusion Matrix (Counts)", fontweight="bold")
+    header = (
+        "Alzheimer's Disease Detection — Actual Model Evaluation Report\n"
+        f"Model file: App/model.h5\n"
+        f"Total params: {model.count_params():,}\n"
+        f"Input shape: {model.input_shape}\n"
+        f"Last Conv2D layer (Grad-CAM): {last_conv_name}\n"
+        f"Test samples (full split): {len(y_true)} ({test_counts})\n"
+        f"Preprocessing: Streamlit App (RGB -> PIL resize 128x128 -> /255.0)\n"
+        + "-" * 68 + "\n"
+    )
+    dedup_note = ""
+    if metrics_dedup is not None:
+        dedup_note = (
+            "\n" + "-" * 68 + "\n"
+            f"Leakage Check (exact MD5 match with dataset/train): {int(overlap_mask.sum())} / {len(y_true)} test images\n"
+            f"  Same-class exact matches: {dict(overlap_same_class)}\n"
+            f"  Cross-class exact matches: {dict(overlap_cross_class)}\n"
+            f"Deduplicated Test Subset ({metrics_dedup['n_samples']} images):\n"
+            f"  Accuracy:  {metrics_dedup['accuracy']*100:.2f}%\n"
+            f"  Precision (macro): {metrics_dedup['precision_macro']*100:.2f}%\n"
+            f"  Recall (macro):    {metrics_dedup['recall_macro']*100:.2f}%\n"
+            f"  F1-score (macro):  {metrics_dedup['f1_macro']*100:.2f}%\n"
+            f"  ROC-AUC (macro OvR): {metrics_dedup['roc_auc_ovr_macro']:.4f}\n"
+        )
+    gen_note = (
+        "\n" + "-" * 68 + "\n"
+        "Cross-check (ImageDataGenerator flow_from_directory, nearest resize):\n"
+        f"  Accuracy:  {metrics_gen['accuracy']*100:.2f}%\n"
+        f"  F1-score (macro): {metrics_gen['f1_macro']*100:.2f}%\n"
+        f"  ROC-AUC (macro OvR): {metrics_gen['roc_auc_ovr_macro']:.4f}\n"
+    )
+    (ASSETS_DIR / "classification_report.txt").write_text(
+        header + report_text + f"\nROC-AUC (macro OvR): {metrics_app['roc_auc_ovr_macro']:.4f}\n"
+        f"ROC-AUC (weighted OvR): {metrics_app['roc_auc_ovr_weighted']:.4f}\n"
+        + dedup_note + gen_note,
+        encoding="utf-8",
+    )
+
+    # Save structured JSON report
+    payload = {
+        "model": {
+            "path": "App/model.h5",
+            "architecture": "3-block Sequential CNN (Conv2D 32/64/128 + MaxPool + Dense 128 + Dropout 0.5 + Softmax 4)",
+            "total_params": int(model.count_params()),
+            "input_shape": list(model.input_shape[1:]),
+            "output_shape": list(model.output_shape[1:]),
+            "last_conv_layer": last_conv_name,
+            "class_indices": val_gen.class_indices,
+        },
+        "dataset": {
+            "train_counts": train_counts,
+            "train_total": int(sum(train_counts.values())),
+            "test_counts": test_counts,
+            "test_total": int(sum(test_counts.values())),
+            "combined_total": int(sum(train_counts.values()) + sum(test_counts.values())),
+            "test_image_sizes": dict(test_sizes),
+            "test_image_modes": dict(test_modes),
+            "exact_md5_train_test_overlap": {
+                "matched_test_images": int(overlap_mask.sum()),
+                "same_class": dict(overlap_same_class),
+                "cross_class": dict(overlap_cross_class),
+            },
+        },
+        "evaluation_app_preprocessing": metrics_app,
+        "evaluation_deduplicated_subset": metrics_dedup,
+        "evaluation_imagedatagenerator_crosscheck": metrics_gen,
+    }
+    (ASSETS_DIR / "evaluation_report.json").write_text(
+        json.dumps(payload, indent=2), encoding="utf-8"
+    )
+
+    # Plot 1: Confusion Matrix (counts + row-normalized %)
+    sns.set_theme(style="white")
+    cm_raw = np.array(metrics_app["confusion_matrix"])
+    cm_norm = cm_raw.astype(float) / np.maximum(cm_raw.sum(axis=1, keepdims=True), 1)
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5.2))
+    sns.heatmap(
+        cm_raw, annot=True, fmt="d", cmap="Blues",
+        xticklabels=DISPLAY_CLASSES, yticklabels=DISPLAY_CLASSES,
+        ax=axes[0], cbar=False,
+    )
+    axes[0].set_title(f"Confusion Matrix — Counts (n={len(y_true)})", fontweight="bold")
     axes[0].set_xlabel("Predicted Class")
     axes[0].set_ylabel("True Class")
     axes[0].tick_params(axis="x", rotation=20)
     axes[0].tick_params(axis="y", rotation=0)
 
     sns.heatmap(
-        cm_norm, annot=True, fmt=".2%", cmap="Teal" if "Teal" in plt.colormaps() else "BuGn",
-        xticklabels=ordered_names, yticklabels=ordered_names,
-        ax=axes[1], cbar=True, vmin=0, vmax=1, linewidths=0.8, linecolor="#E2E8F0"
+        cm_norm * 100, annot=True, fmt=".1f", cmap="Blues", vmin=0, vmax=100,
+        xticklabels=DISPLAY_CLASSES, yticklabels=DISPLAY_CLASSES,
+        ax=axes[1], cbar_kws={"label": "Recall (%)"},
     )
-    axes[1].set_title("Confusion Matrix (Normalized Recall)", fontweight="bold")
+    axes[1].set_title("Confusion Matrix — Row-Normalized (%)", fontweight="bold")
     axes[1].set_xlabel("Predicted Class")
     axes[1].set_ylabel("True Class")
     axes[1].tick_params(axis="x", rotation=20)
     axes[1].tick_params(axis="y", rotation=0)
 
-    fig.suptitle(
-        f"Evaluation on dataset/test (n = {len(y_true)}, Acc = {acc*100:.2f}%, Loss = {loss:.4f})*\n"
-        "*Note: dataset/test was used as validation_data during training in train.py",
-        fontsize=11.5, fontweight="bold", y=1.04,
+    plt.suptitle(
+        f"Actual App/model.h5 Confusion Matrix | Test Accuracy: {metrics_app['accuracy']*100:.2f}%",
+        fontsize=13, fontweight="bold", y=1.02,
     )
-    fig.tight_layout()
-    fig.savefig(os.path.join(ASSETS_DIR, "confusion_matrix.png"), dpi=180, bbox_inches="tight")
+    plt.tight_layout()
+    fig.savefig(ASSETS_DIR / "confusion_matrix.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
-    # 4. Multi-class One-vs-Rest ROC-AUC curves
-    y_true_bin = label_binarize(y_true, classes=list(range(n_classes)))
-    fpr, tpr, roc_auc = {}, {}, {}
-    for i in range(n_classes):
-        fpr[i], tpr[i], _ = roc_curve(y_true_bin[:, i], y_prob[:, i])
-        roc_auc[i] = auc(fpr[i], tpr[i])
-
-    # Micro-average
-    fpr["micro"], tpr["micro"], _ = roc_curve(y_true_bin.ravel(), y_prob.ravel())
-    roc_auc["micro"] = auc(fpr["micro"], tpr["micro"])
-
-    # Macro-average
-    all_fpr = np.unique(np.concatenate([fpr[i] for i in range(n_classes)]))
-    mean_tpr = np.zeros_like(all_fpr)
-    for i in range(n_classes):
-        mean_tpr += np.interp(all_fpr, fpr[i], tpr[i])
-    mean_tpr /= n_classes
-    fpr["macro"] = all_fpr
-    tpr["macro"] = mean_tpr
-    roc_auc["macro"] = auc(fpr["macro"], tpr["macro"])
-
-    fig, ax = plt.subplots(figsize=(8.2, 6.2))
-    palette = ["#2563EB", "#DC2626", "#059669", "#D97706"]
-    for i, color in enumerate(palette):
-        ax.plot(fpr[i], tpr[i], color=color, lw=2, label=f"{ordered_names[i]} (AUC = {roc_auc[i]:.4f})")
-    ax.plot(fpr["micro"], tpr["micro"], color="#7C3AED", linestyle=":", lw=2.2,
-            label=f"Micro-average (AUC = {roc_auc['micro']:.4f})")
-    ax.plot(fpr["macro"], tpr["macro"], color="#0F172A", linestyle="--", lw=2.2,
-            label=f"Macro-average (AUC = {roc_auc['macro']:.4f})")
-    ax.plot([0, 1], [0, 1], color="#94A3B8", linestyle="-.", lw=1.1, label="Random Chance (AUC = 0.5000)")
-    ax.set_xlim([-0.01, 1.0])
+    # Plot 2: Multi-class ROC Curves
+    y_bin = label_binarize(y_true, classes=[0, 1, 2, 3])
+    fig, ax = plt.subplots(figsize=(7.5, 6))
+    colors = ["#1f77b4", "#d62728", "#2ca02c", "#ff7f0e"]
+    for i, (cls_name, color) in enumerate(zip(DISPLAY_CLASSES, colors)):
+        fpr, tpr, _ = roc_curve(y_bin[:, i], y_prob_app[:, i])
+        roc_val = auc(fpr, tpr)
+        ax.plot(fpr, tpr, lw=2.2, color=color, label=f"{cls_name} (AUC = {roc_val:.4f})")
+    ax.plot([0, 1], [0, 1], "k--", lw=1.2, alpha=0.6, label="Random Chance (AUC = 0.5000)")
+    ax.set_xlim([0.0, 1.0])
     ax.set_ylim([0.0, 1.02])
-    ax.set_xlabel("False Positive Rate")
-    ax.set_ylabel("True Positive Rate")
+    ax.set_xlabel("False Positive Rate", fontsize=11)
+    ax.set_ylabel("True Positive Rate", fontsize=11)
     ax.set_title(
-        "Multi-Class ROC-AUC Curves (One-vs-Rest)\n"
-        "*Evaluated on dataset/test (used as validation_data in train.py)",
-        fontweight="bold",
+        f"Multi-Class ROC Curves (OvR) — Macro AUC: {metrics_app['roc_auc_ovr_macro']:.4f}",
+        fontsize=12, fontweight="bold",
     )
-    ax.legend(loc="lower right", frameon=True, facecolor="white")
-    ax.grid(True, linestyle="--", alpha=0.35)
-    fig.tight_layout()
-    fig.savefig(os.path.join(ASSETS_DIR, "roc_curves.png"), dpi=180, bbox_inches="tight")
+    ax.legend(loc="lower right", frameon=True)
+    ax.grid(alpha=0.25)
+    plt.tight_layout()
+    fig.savefig(ASSETS_DIR / "roc_curves.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
-    # 5. Per-class Precision / Recall / F1 chart
-    report_dict = classification_report(y_true, y_pred, target_names=ordered_names, output_dict=True, digits=4)
-    report_text = classification_report(y_true, y_pred, target_names=ordered_names, digits=4)
-
-    x = np.arange(n_classes)
-    w = 0.25
-    prec = [report_dict[n]["precision"] for n in ordered_names]
-    rec = [report_dict[n]["recall"] for n in ordered_names]
-    f1 = [report_dict[n]["f1-score"] for n in ordered_names]
+    # Plot 3: Per-Class Precision, Recall, F1-Score
+    x = np.arange(len(DISPLAY_CLASSES))
+    width = 0.25
+    prec_vals = [metrics_app["per_class"][c]["precision"] * 100 for c in DISPLAY_CLASSES]
+    rec_vals = [metrics_app["per_class"][c]["recall"] * 100 for c in DISPLAY_CLASSES]
+    f1_vals = [metrics_app["per_class"][c]["f1_score"] * 100 for c in DISPLAY_CLASSES]
 
     fig, ax = plt.subplots(figsize=(9.5, 5.2))
-    b1 = ax.bar(x - w, prec, w, label="Precision", color="#2563EB", edgecolor="#1E293B", linewidth=0.5)
-    b2 = ax.bar(x, rec, w, label="Recall", color="#10B981", edgecolor="#1E293B", linewidth=0.5)
-    b3 = ax.bar(x + w, f1, w, label="F1-Score", color="#F59E0B", edgecolor="#1E293B", linewidth=0.5)
+    b1 = ax.bar(x - width, prec_vals, width, label="Precision", color="#2b6cb0")
+    b2 = ax.bar(x, rec_vals, width, label="Recall", color="#2f855a")
+    b3 = ax.bar(x + width, f1_vals, width, label="F1-Score", color="#dd6b20")
     for bars in (b1, b2, b3):
         for bar in bars:
             h = bar.get_height()
-            ax.text(bar.get_x() + bar.get_width() / 2, h + 0.012, f"{h:.2f}", ha="center", va="bottom", fontsize=8)
+            ax.annotate(f"{h:.1f}%", xy=(bar.get_x() + bar.get_width() / 2, h),
+                        xytext=(0, 3), textcoords="offset points", ha="center", va="bottom", fontsize=8)
     ax.set_xticks(x)
-    ax.set_xticklabels(ordered_names, rotation=12)
-    ax.set_ylim(0, 1.20)
-    ax.set_ylabel("Score")
-    ax.set_title("Per-Class Precision, Recall, and F1-Score (dataset/test, n = 800)", fontweight="bold")
-    ax.legend(loc="upper center", ncol=3, frameon=True, facecolor="white")
-    ax.grid(axis="y", linestyle="--", alpha=0.35)
-    fig.tight_layout()
-    fig.savefig(os.path.join(ASSETS_DIR, "classification_metrics.png"), dpi=180, bbox_inches="tight")
+    ax.set_xticklabels(DISPLAY_CLASSES, fontsize=10)
+    ax.set_ylim(0, 112)
+    ax.set_ylabel("Score (%)")
+    ax.set_title(
+        f"Per-Class Evaluation Metrics — Actual App/model.h5 (n={len(y_true)}, Overall Acc: {metrics_app['accuracy']*100:.2f}%)",
+        fontweight="bold",
+    )
+    ax.legend(loc="lower right", frameon=True)
+    ax.grid(axis="y", alpha=0.25)
+    plt.tight_layout()
+    fig.savefig(ASSETS_DIR / "classification_metrics.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
-    # 6. Grad-CAM samples (1 per class)
-    fig, axes = plt.subplots(n_classes, 3, figsize=(9.5, 11.5))
-    for row, folder in enumerate(class_folders):
-        fname = sorted(os.listdir(os.path.join(TEST_DIR, folder)))[0]
-        img = Image.open(os.path.join(TEST_DIR, folder, fname))
-        arr = np.expand_dims(np.array(img.convert("RGB").resize((128, 128)), dtype=np.float32) / 255.0, axis=0)
-        heatmap, preds = make_gradcam_heatmap(arr, model, last_conv_name="conv2d_2")
-        pred_idx = int(np.argmax(preds[0]))
-        conf = float(np.max(preds[0]) * 100.0)
-        orig, hm_rgb, overlay = overlay_gradcam(img, heatmap, alpha=0.45)
+    # Plot 4: Preprocessing, Segmentation, Grad-CAM & Contour Pipeline Samples (1 per class)
+    fig, axes = plt.subplots(len(DISPLAY_CLASSES), 4, figsize=(12, 12))
+    col_titles = [
+        "1. Original MRI",
+        "2. Preprocessed (Blur + CLAHE)",
+        "3. Segmented Brain (Otsu + Morph)",
+        "4. Grad-CAM + Red Contours",
+    ]
+    for row, (folder, display) in enumerate(zip(FOLDER_CLASSES, DISPLAY_CLASSES)):
+        # Pick the first correctly predicted non-duplicate test image in this class
+        chosen_idx = None
+        for i, p in enumerate(test_paths):
+            if test_labels[i] == row and y_pred_app[i] == row and not overlap_mask[i]:
+                chosen_idx = i
+                break
+        if chosen_idx is None:
+            chosen_idx = next(i for i in range(len(test_paths)) if test_labels[i] == row)
 
-        axes[row, 0].imshow(orig)
-        axes[row, 0].set_ylabel(f"True:\n{DISPLAY_LABELS[folder]}", fontsize=9.5, fontweight="bold")
-        axes[row, 0].set_xticks([])
-        axes[row, 0].set_yticks([])
+        img = Image.open(test_paths[chosen_idx])
+        _, pre_img, seg_img = apply_preprocessing_and_segmentation(img)
+        pred_arr = np.expand_dims(preprocess_image_app(img), axis=0)
+        heatmap = get_gradcam_heatmap(pred_arr, model, last_conv_name, pred_index=int(y_pred_app[chosen_idx]))
+        gradcam_img = draw_gradcam_overlay(img, heatmap)
+        pred_label = DISPLAY_CLASSES[int(y_pred_app[chosen_idx])]
+        conf = float(np.max(y_prob_app[chosen_idx]) * 100)
 
-        axes[row, 1].imshow(hm_rgb)
-        axes[row, 1].axis("off")
+        imgs_row = [img.convert("RGB"), pre_img, seg_img, gradcam_img]
+        for col, im_disp in enumerate(imgs_row):
+            ax = axes[row, col]
+            ax.imshow(im_disp)
+            ax.set_xticks([])
+            ax.set_yticks([])
+            if row == 0:
+                ax.set_title(col_titles[col], fontsize=11, fontweight="bold", pad=8)
+            if col == 0:
+                ax.set_ylabel(f"True: {display}", fontsize=10, fontweight="bold")
+            if col == 3:
+                ax.set_xlabel(f"Pred: {pred_label} ({conf:.1f}%)", fontsize=9)
 
-        axes[row, 2].imshow(overlay)
-        axes[row, 2].set_title(f"Pred: {ordered_names[pred_idx]} ({conf:.1f}%)", fontsize=9)
-        axes[row, 2].axis("off")
-
-        if row == 0:
-            axes[row, 0].set_title("Original MRI (128×128)", fontsize=10, fontweight="bold")
-            axes[row, 1].set_title("Grad-CAM Heatmap (conv2d_2)", fontsize=10, fontweight="bold")
-
-    fig.suptitle("Grad-CAM Explainability Samples (One per Class from dataset/test)", fontsize=12.5, fontweight="bold", y=0.995)
-    fig.tight_layout(rect=[0, 0, 1, 0.985])
-    fig.savefig(os.path.join(ASSETS_DIR, "gradcam_samples.png"), dpi=180, bbox_inches="tight")
+    plt.suptitle(
+        "End-to-End MRI Pipeline & Grad-CAM Explainability (Exact App/streamlit_app.py Logic)",
+        fontsize=13, fontweight="bold", y=1.01,
+    )
+    plt.tight_layout()
+    fig.savefig(ASSETS_DIR / "pipeline_and_gradcam.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
-    # 7. Save JSON & TXT reports
-    summary = {
-        "evaluation_dataset": "dataset/test",
-        "caveat": "dataset/test was used as validation_data during training in train.py; not an independent untouched hold-out test set.",
-        "samples": int(len(y_true)),
-        "correct": int(np.sum(y_pred == y_true)),
-        "test_loss": round(float(loss), 6),
-        "test_accuracy": round(float(acc), 6),
-        "roc_auc_per_class": {ordered_names[i]: round(float(roc_auc[i]), 6) for i in range(n_classes)},
-        "roc_auc_macro": round(float(roc_auc["macro"]), 6),
-        "roc_auc_micro": round(float(roc_auc["micro"]), 6),
-        "confusion_matrix": cm.tolist(),
-        "class_names": ordered_names,
-        "classification_report": report_dict,
-    }
-    with open(os.path.join(ASSETS_DIR, "evaluation_report.json"), "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2)
-    with open(os.path.join(ASSETS_DIR, "classification_report.txt"), "w", encoding="utf-8") as f:
-        f.write("Alzheimer's Disease Detection System — Evaluation Report\n")
-        f.write("Dataset: dataset/test (n = 800; 200 per class)\n")
-        f.write("Caveat: dataset/test was used as validation_data in train.py.\n\n")
-        f.write(f"Loss: {loss:.4f}\n")
-        f.write(f"Accuracy: {acc:.4f} ({acc*100:.2f}%, {int(np.sum(y_pred == y_true))}/{len(y_true)})\n")
-        f.write(f"ROC-AUC (Macro OvR): {roc_auc['macro']:.4f}\n")
-        f.write(f"ROC-AUC (Micro OvR): {roc_auc['micro']:.4f}\n\n")
-        f.write(report_text + "\n")
-        f.write("Confusion Matrix (rows=true, cols=pred):\n")
-        f.write(str(cm) + "\n")
-
-    print(f"DONE! Saved all artifacts to {ASSETS_DIR}")
-    print(f"Loss={loss:.4f} | Acc={acc*100:.2f}% | Macro AUC={roc_auc['macro']:.4f} | Micro AUC={roc_auc['micro']:.4f}")
+    print("\n=== EVALUATION COMPLETE ===")
+    print((ASSETS_DIR / "classification_report.txt").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -1,87 +1,258 @@
 {
-  "evaluation_dataset": "dataset/test",
-  "caveat": "dataset/test was used as validation_data during training in train.py; not an independent untouched hold-out test set.",
-  "samples": 800,
-  "correct": 721,
-  "test_loss": 0.229215,
-  "test_accuracy": 0.90125,
-  "roc_auc_per_class": {
-    "Mild Demented": 0.992767,
-    "Moderate Demented": 1.0,
-    "Non Demented": 0.978117,
-    "Very Mild Demented": 0.975525
-  },
-  "roc_auc_macro": 0.987287,
-  "roc_auc_micro": 0.990398,
-  "confusion_matrix": [
-    [
-      190,
-      0,
-      1,
-      9
+  "model": {
+    "path": "App/model.h5",
+    "architecture": "3-block Sequential CNN (Conv2D 32/64/128 + MaxPool + Dense 128 + Dropout 0.5 + Softmax 4)",
+    "total_params": 3305156,
+    "input_shape": [
+      128,
+      128,
+      3
     ],
-    [
-      0,
-      200,
-      0,
-      0
+    "output_shape": [
+      4
     ],
-    [
-      11,
-      0,
-      167,
-      22
-    ],
-    [
-      13,
-      0,
-      23,
-      164
-    ]
-  ],
-  "class_names": [
-    "Mild Demented",
-    "Moderate Demented",
-    "Non Demented",
-    "Very Mild Demented"
-  ],
-  "classification_report": {
-    "Mild Demented": {
-      "precision": 0.8878504672897196,
-      "recall": 0.95,
-      "f1-score": 0.9178743961352657,
-      "support": 200.0
-    },
-    "Moderate Demented": {
-      "precision": 1.0,
-      "recall": 1.0,
-      "f1-score": 1.0,
-      "support": 200.0
-    },
-    "Non Demented": {
-      "precision": 0.8743455497382199,
-      "recall": 0.835,
-      "f1-score": 0.8542199488491049,
-      "support": 200.0
-    },
-    "Very Mild Demented": {
-      "precision": 0.841025641025641,
-      "recall": 0.82,
-      "f1-score": 0.830379746835443,
-      "support": 200.0
-    },
-    "accuracy": 0.90125,
-    "macro avg": {
-      "precision": 0.9008054145133951,
-      "recall": 0.90125,
-      "f1-score": 0.9006185229549535,
-      "support": 800.0
-    },
-    "weighted avg": {
-      "precision": 0.9008054145133951,
-      "recall": 0.90125,
-      "f1-score": 0.9006185229549534,
-      "support": 800.0
+    "last_conv_layer": "conv2d_2",
+    "class_indices": {
+      "MildDemented": 0,
+      "ModerateDemented": 1,
+      "NonDemented": 2,
+      "VeryMildDemented": 3
     }
+  },
+  "dataset": {
+    "train_counts": {
+      "MildDemented": 9800,
+      "ModerateDemented": 9800,
+      "NonDemented": 12600,
+      "VeryMildDemented": 11000
+    },
+    "train_total": 43200,
+    "test_counts": {
+      "MildDemented": 200,
+      "ModerateDemented": 200,
+      "NonDemented": 200,
+      "VeryMildDemented": 200
+    },
+    "test_total": 800,
+    "combined_total": 44000,
+    "test_image_sizes": {
+      "200x190": 661,
+      "180x180": 139
+    },
+    "test_image_modes": {
+      "RGB": 800
+    },
+    "exact_md5_train_test_overlap": {
+      "matched_test_images": 11,
+      "same_class": {
+        "MildDemented": 3,
+        "ModerateDemented": 8
+      },
+      "cross_class": {}
+    }
+  },
+  "evaluation_app_preprocessing": {
+    "n_samples": 800,
+    "accuracy": 0.90625,
+    "precision_macro": 0.906543,
+    "recall_macro": 0.90625,
+    "f1_macro": 0.905755,
+    "precision_weighted": 0.906543,
+    "recall_weighted": 0.90625,
+    "f1_weighted": 0.905755,
+    "roc_auc_ovr_macro": 0.986465,
+    "roc_auc_ovr_weighted": 0.986465,
+    "per_class": {
+      "Mild Demented": {
+        "precision": 0.88785,
+        "recall": 0.95,
+        "f1_score": 0.917874,
+        "roc_auc_ovr": 0.993408,
+        "support": 200
+      },
+      "Moderate Demented": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "roc_auc_ovr": 1.0,
+        "support": 200
+      },
+      "Non Demented": {
+        "precision": 0.896739,
+        "recall": 0.825,
+        "f1_score": 0.859375,
+        "roc_auc_ovr": 0.978875,
+        "support": 200
+      },
+      "Very Mild Demented": {
+        "precision": 0.841584,
+        "recall": 0.85,
+        "f1_score": 0.845771,
+        "roc_auc_ovr": 0.973575,
+        "support": 200
+      }
+    },
+    "confusion_matrix": [
+      [
+        190,
+        0,
+        2,
+        8
+      ],
+      [
+        0,
+        200,
+        0,
+        0
+      ],
+      [
+        11,
+        0,
+        165,
+        24
+      ],
+      [
+        13,
+        0,
+        17,
+        170
+      ]
+    ]
+  },
+  "evaluation_deduplicated_subset": {
+    "n_samples": 789,
+    "accuracy": 0.904943,
+    "precision_macro": 0.906145,
+    "recall_macro": 0.90606,
+    "f1_macro": 0.905453,
+    "precision_weighted": 0.905269,
+    "recall_weighted": 0.904943,
+    "f1_weighted": 0.904452,
+    "roc_auc_ovr_macro": 0.98622,
+    "roc_auc_ovr_weighted": 0.986054,
+    "per_class": {
+      "Mild Demented": {
+        "precision": 0.886256,
+        "recall": 0.949239,
+        "f1_score": 0.916667,
+        "roc_auc_ovr": 0.993269,
+        "support": 197
+      },
+      "Moderate Demented": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "roc_auc_ovr": 1.0,
+        "support": 192
+      },
+      "Non Demented": {
+        "precision": 0.896739,
+        "recall": 0.825,
+        "f1_score": 0.859375,
+        "roc_auc_ovr": 0.978489,
+        "support": 200
+      },
+      "Very Mild Demented": {
+        "precision": 0.841584,
+        "recall": 0.85,
+        "f1_score": 0.845771,
+        "roc_auc_ovr": 0.973124,
+        "support": 200
+      }
+    },
+    "confusion_matrix": [
+      [
+        187,
+        0,
+        2,
+        8
+      ],
+      [
+        0,
+        192,
+        0,
+        0
+      ],
+      [
+        11,
+        0,
+        165,
+        24
+      ],
+      [
+        13,
+        0,
+        17,
+        170
+      ]
+    ]
+  },
+  "evaluation_imagedatagenerator_crosscheck": {
+    "n_samples": 800,
+    "accuracy": 0.90125,
+    "precision_macro": 0.900805,
+    "recall_macro": 0.90125,
+    "f1_macro": 0.900619,
+    "precision_weighted": 0.900805,
+    "recall_weighted": 0.90125,
+    "f1_weighted": 0.900619,
+    "roc_auc_ovr_macro": 0.986602,
+    "roc_auc_ovr_weighted": 0.986602,
+    "per_class": {
+      "Mild Demented": {
+        "precision": 0.88785,
+        "recall": 0.95,
+        "f1_score": 0.917874,
+        "roc_auc_ovr": 0.992767,
+        "support": 200
+      },
+      "Moderate Demented": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "roc_auc_ovr": 1.0,
+        "support": 200
+      },
+      "Non Demented": {
+        "precision": 0.874346,
+        "recall": 0.835,
+        "f1_score": 0.85422,
+        "roc_auc_ovr": 0.978117,
+        "support": 200
+      },
+      "Very Mild Demented": {
+        "precision": 0.841026,
+        "recall": 0.82,
+        "f1_score": 0.83038,
+        "roc_auc_ovr": 0.975525,
+        "support": 200
+      }
+    },
+    "confusion_matrix": [
+      [
+        190,
+        0,
+        1,
+        9
+      ],
+      [
+        0,
+        200,
+        0,
+        0
+      ],
+      [
+        11,
+        0,
+        167,
+        22
+      ],
+      [
+        13,
+        0,
+        23,
+        164
+      ]
+    ]
   }
 }

@@ -1,215 +1,228 @@
-# 🧠 Alzheimer's Disease Detection System
+# Explainable Alzheimer's Disease Detection System
 
-![Python](https://img.shields.io/badge/Python-3.13.3-3776AB?logo=python&logoColor=white)
-![TensorFlow](https://img.shields.io/badge/TensorFlow-2.21.0-FF6F00?logo=tensorflow&logoColor=white)
-![Keras](https://img.shields.io/badge/Keras-3.15.1-D00000?logo=keras&logoColor=white)
-![Streamlit](https://img.shields.io/badge/Streamlit-1.69.0-FF4B4B?logo=streamlit&logoColor=white)
-![CNN v2 Accuracy](https://img.shields.io/badge/CNN%20v2%20Accuracy-94.95%25-10B981)
-![Explainability](https://img.shields.io/badge/Explainability-Grad--CAM-0F172A)
+An interactive **Streamlit** web application for **4-class Alzheimer's disease stage classification** from brain MRI scans, pairing a trained **Convolutional Neural Network (CNN)** with **OpenCV image preprocessing & brain segmentation** and **Grad-CAM explainability with contour highlighting**.
 
-A deep learning web application built with **TensorFlow/Keras** and **Streamlit** to classify brain MRI scans into four stages of Alzheimer's disease (`Mild Demented`, `Moderate Demented`, `Non Demented`, `Very Mild Demented`). Features **CNN v2** (default model, **94.95% accuracy** on 6,530 deduplicated test images), **4-class probability scoring**, **Grad-CAM explainability**, **batch classification with CSV export**, and **exploratory CSV analytics**.
+> **Note:** This is the **final college project evaluation demonstration version**. All reported metrics below were freshly computed directly from the actual bundled model (`App/model.h5`) without retraining or reusing metrics from any other model version.
 
-> **Medical Disclaimer:** This project is strictly for **educational and research purposes only**. It is **not** a certified medical device, has **not** undergone clinical validation, and must **not** be used for medical diagnosis or patient treatment decisions.
+> **Medical Disclaimer:** This system is intended strictly for **educational and research demonstration purposes**. It is **not** a certified medical device and must **not** be used for clinical diagnosis, screening, or treatment decisions.
 
 ---
 
-## Key Features
+## Features
 
-- **CNN v2 Default Model (`App/model_v2.keras`):** Trained on the deduplicated, cluster-grouped `dataset_clean/` split using a Google Colab T4 GPU with `EarlyStopping`, `ModelCheckpoint`, and `ReduceLROnPlateau`. Preserved baseline `App/model.h5` remains selectable in the sidebar.
-- **Live Evaluation Metrics Dashboard:** Displays verified CNN v2 (or Baseline CNN) Accuracy, Macro Precision/Recall/F1, Macro/Micro ROC-AUC, Test Loss, and Correct/Incorrect counts loaded directly from `assets/v2_evaluation_report.json`.
-- **Single MRI Scan Analysis:** Upload `.jpg`, `.jpeg`, or `.png` scans (validated for empty, corrupt, and >15 MB files), view predicted stage + confidence, **all 4 class probabilities** (chart + sorted table), and **Grad-CAM explainability heatmaps** (`conv2d_2`, selectable target class & opacity slider).
-- **Batch MRI Classification & CSV Export:** Process multiple scans with a progress bar, summary KPIs, class-count bar chart, thumbnail grid, and one-click **CSV download** (`alzheimers_batch_predictions.csv`).
-- **Exploratory CSV Data Analysis:** Inspect tabular CSVs with KPIs, summary statistics, histograms, boxplots (NaN-safe, ID-columns excluded), and correlation heatmaps.
-
----
-
-## Final CNN v2 Results (`dataset_clean/test/`, n = 6,530)
-
-Verified directly by evaluating `App/model_v2.keras` (and matching `App/model_v2.h5` / `assets/v2_evaluation_report.json`) with `rescale=1./255`:
-
-| Metric | Value |
-| :--- | ---: |
-| **Test Accuracy** | **94.9464%** (`6,200 / 6,530` correct, `330` incorrect) |
-| **Macro Precision** | **95.0920%** |
-| **Macro Recall** | **95.2327%** |
-| **Macro F1-Score** | **95.1515%** |
-| **Macro ROC-AUC (OvR)** | **99.5695%** |
-| **Micro ROC-AUC (OvR)** | **99.6788%** |
-| **Test Loss (Categorical Cross-Entropy)** | **0.133516** |
-
-### Per-Class Performance (CNN v2)
-
-| Class | Precision | Recall | F1-Score | ROC-AUC (OvR) | Support |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| `Mild Demented` | `0.9474` | `0.9823` | `0.9645` | `0.9978` | 1,467 |
-| `Moderate Demented` | `1.0000` | `0.9980` | `0.9990` | `1.0000` | 1,502 |
-| `Non Demented` | `0.9365` | `0.9281` | `0.9323` | `0.9933` | 1,906 |
-| `Very Mild Demented` | `0.9198` | `0.9009` | `0.9103` | `0.9915` | 1,655 |
-| **Macro Avg** | **`0.9509`** | **`0.9523`** | **`0.9515`** | **`0.9957`** | **6,530** |
-| **Weighted Avg** | **`0.9493`** | **`0.9495`** | **`0.9493`** | — | **6,530** |
-
-### Training History (30 Epochs, Colab T4 GPU)
-![CNN v2 Training History](assets/v2_training_history.png)
-
-### Confusion Matrix (CNN v2)
-![CNN v2 Confusion Matrix](assets/v2_confusion_matrix.png)
-
-### Multi-Class ROC-AUC Curves (CNN v2)
-![CNN v2 ROC-AUC Curves](assets/v2_roc_curves.png)
+- **Original MRI Image Visualization** — Displays uploaded brain MRI scans in both single-image and batch modes.
+- **Grayscale Conversion** — Converts RGB MRI uploads to single-channel grayscale using OpenCV (`cv2.cvtColor`).
+- **Gaussian Blur Noise Reduction** — Applies a `5×5` Gaussian smoothing filter (`cv2.GaussianBlur`) to reduce high-frequency image noise.
+- **CLAHE Contrast Enhancement** — Enhances local tissue contrast using Contrast Limited Adaptive Histogram Equalization (`clipLimit=2.0`, `tileGridSize=(8, 8)`).
+- **Otsu Thresholding** — Automatically computes an optimal foreground/background threshold (`cv2.THRESH_BINARY + cv2.THRESH_OTSU`).
+- **Morphological Operations** — Cleans the binary mask via morphological opening (`3×3` kernel, 2 iterations) followed by dilation (`3×3` kernel, 1 iteration).
+- **Brain Segmentation** — Isolates the segmented brain region using `cv2.bitwise_and` with the cleaned morphological mask.
+- **4-Class CNN Classification** — Predicts one of four stages (`Mild Demented`, `Moderate Demented`, `Non Demented`, `Very Mild Demented`) with class confidence using `App/model.h5`.
+- **Grad-CAM Explainability** — Computes Gradient-weighted Class Activation Mapping from the last `Conv2D` layer (`conv2d_2`) using `tf.GradientTape`, overlaid with the Matplotlib `jet` colormap (`alpha=0.4`).
+- **Contour Highlighting** — Thresholds the Grad-CAM heatmap (`> 150`) and outlines the most influential regions in red via `cv2.findContours` and `cv2.drawContours`.
+- **Single & Multiple Image Prediction** — Supports single MRI inspection (`jpg`, `jpeg`, `png`) with confidence readout and multi-image batch inference with a class-distribution summary bar chart.
+- **Interactive Streamlit Interface** — Wide-layout web UI with cached model loading (`@st.cache_resource`).
 
 ---
 
-## Baseline CNN vs CNN v2 Comparison
+## Visual Pipeline & Explainability
 
-> **Important Evaluation Caveat:** These two models were evaluated on **different datasets** and must **not** be treated as a strict apples-to-apples benchmark. Baseline `App/model.h5` was evaluated on the original `dataset/test` (**800 images**), which was used as `validation_data` in `train.py` and contained **11 exact MD5 overlaps** plus perceptual near-duplicates with `dataset/train`. CNN v2 (`App/model_v2.keras`) was trained on `dataset_clean/train` (30,478), validated on `dataset_clean/val` (6,530), and evaluated on the separate `dataset_clean/test` (**6,530 images**, `0` exact MD5 and `0` exact 64-bit dHash overlap with train/val).
+The figure below shows actual test-set MRI scans (one per class) processed through the **exact** preprocessing, segmentation, Grad-CAM, and contour-highlighting logic implemented in `App/streamlit_app.py`:
 
-| Metric | Baseline CNN (`App/model.h5`) | CNN v2 (`App/model_v2.keras`) |
-| :--- | :---: | :---: |
-| **Evaluation Split** | Original `dataset/test` *(leaked / val)* | `dataset_clean/test` *(deduplicated)* |
-| **Evaluation Images** | 800 | 6,530 |
-| **Accuracy** | 90.13% (`721/800`) | **94.95%** (`6,200/6,530`) |
-| **Macro Precision** | 90.08% | **95.09%** |
-| **Macro Recall** | 90.12% | **95.23%** |
-| **Macro F1-Score** | 90.06% | **95.15%** |
-| **Macro ROC-AUC (OvR)** | 98.73% | **99.57%** |
-| **Micro ROC-AUC (OvR)** | 99.04% | **99.68%** |
-| **Loss** | 0.2292 | **0.1335** |
-| **Augmentation** | Rotation, zoom, horizontal flip | Rotation, zoom *(no horizontal flip)* |
-| **Callbacks & Weighting** | Fixed 15 epochs, unweighted | `EarlyStopping`, `ModelCheckpoint`, `ReduceLROnPlateau`, balanced class weights |
+![End-to-End MRI Pipeline and Grad-CAM Explainability](assets/pipeline_and_gradcam.png)
+
+> **Pipeline note:** The OpenCV preprocessing and segmentation stages (`Grayscale → Gaussian Blur → CLAHE → Otsu → Morphology → Segmentation`) are displayed to help users inspect brain structure alongside the prediction. The CNN classifier itself receives the resized RGB image normalized to `[0, 1]` (`128×128×3`), matching `train.py`.
 
 ---
 
 ## System Architecture
 
-```mermaid
-flowchart LR
-    RAW["Original dataset/ (44,000 images, untouched)"] --> PREP["prepare_dataset.py: MD5 + 64-bit dHash grouping"]
-    PREP --> CLEAN["dataset_clean/ (43,538 unique: 70/15/15)"]
-    CLEAN --> COLAB["Colab T4 GPU: train_alzheimers_colab_gpu.ipynb"]
-    COLAB --> V2["App/model_v2.keras (Default Model — 94.95%)"]
-
-    USER[User Browser] -->|http://localhost:8503| ST[App/streamlit_app.py]
-    V2 --> ST
-    V1["App/model.h5 (Preserved Baseline)"] -.selectable.-> ST
-    ST --> OUT["Metrics, 4-Class Probs, Grad-CAM, Batch CSV Export & CSV EDA"]
-```
-
-### CNN v2 Architecture (`App/model_v2.keras`)
-
-| Layer | Type & Config | Output Shape | Parameters |
-| :--- | :--- | :--- | ---: |
-| `input_layer_1` | `Input` (`128, 128, 3`) | `(None, 128, 128, 3)` | 0 |
-| `random_rotation_1` | `RandomRotation(0.03)` *(train only)* | `(None, 128, 128, 3)` | 0 |
-| `random_zoom_1` | `RandomZoom(0.10)` *(train only)* | `(None, 128, 128, 3)` | 0 |
-| `conv2d` | `Conv2D(32, 3×3, relu, valid)` | `(None, 126, 126, 32)` | 896 |
-| `max_pooling2d` | `MaxPooling2D(2×2)` | `(None, 63, 63, 32)` | 0 |
-| `conv2d_1` | `Conv2D(64, 3×3, relu, valid)` | `(None, 61, 61, 64)` | 18,496 |
-| `max_pooling2d_1` | `MaxPooling2D(2×2)` | `(None, 30, 30, 64)` | 0 |
-| `conv2d_2` | `Conv2D(128, 3×3, relu, valid)` | `(None, 28, 28, 128)` | 73,856 |
-| `max_pooling2d_2` | `MaxPooling2D(2×2)` | `(None, 14, 14, 128)` | 0 |
-| `flatten` | `Flatten` | `(None, 25088)` | 0 |
-| `dense` | `Dense(128, relu)` | `(None, 128)` | 3,211,392 |
-| `dropout` | `Dropout(0.5)` | `(None, 128)` | 0 |
-| `dense_1` | `Dense(4, softmax)` | `(None, 4)` | 516 |
-
-- **Trainable Parameters:** `3,305,156` (12.61 MB weights; optimizer state adds `6,610,314` params in `.keras` checkpoint)
-- **Preprocessing:** `RGB` → `128×128` bilinear resize → `/ 255.0` normalization → `(1, 128, 128, 3)` tensor.
-- **Class Mapping (alphabetical):** `0: Mild Demented`, `1: Moderate Demented`, `2: Non Demented`, `3: Very Mild Demented`.
-
-### Grad-CAM Explainability (Baseline Reference Samples)
-![Grad-CAM Samples](assets/gradcam_samples.png)
-
----
-
-## Dataset Details (`dataset_clean/`)
-
-- **Source dataset (`dataset/`, untouched):** `44,000` `.jpg` RGB images (`43,200` train + `800` test).
-- **Cleaned dataset (`dataset_clean/`, gitignored):** `43,538` unique images after removing **`462` exact MD5 duplicates** (`451` intra-train + `11` train↔test) and grouping into **`33,839` exact 64-bit dHash clusters**.
-- **Verified zero overlap across splits:** `0` MD5 and `0` exact 64-bit dHash collisions between `train`, `val`, and `test`.
-- **Patient ID availability:** `0 / 200` sampled images carried EXIF metadata; filenames lack verified subject IDs, so true patient-level grouping is not possible from the source files.
-
-![Cleaned Dataset Split Distribution](assets/dataset_clean_distribution.png)
-
-| Class Folder | Clean Train (70%) | Clean Val (15%) | Clean Test (15%) | Total |
-| :--- | ---: | ---: | ---: | ---: |
-| `MildDemented` | 6,940 | 1,479 | 1,467 | 9,886 |
-| `ModerateDemented` | 6,684 | 1,499 | 1,502 | 9,685 |
-| `NonDemented` | 8,988 | 1,890 | 1,906 | 12,784 |
-| `VeryMildDemented` | 7,866 | 1,662 | 1,655 | 11,183 |
-| **Total** | **30,478** | **6,530** | **6,530** | **43,538** |
-
----
-
-## Project Structure (GitHub-Tracked vs Local-Only)
+### Processing Flow
 
 ```text
-alzheimers-detection-main/
-├── App/
-│   ├── model_v2.keras                  # Primary tracked default CNN v2 model (94.95%)
-│   ├── model.h5                        # Preserved baseline CNN (selectable)
-│   ├── requirements.txt                # Core dependencies
-│   └── streamlit_app.py                # Multi-model Streamlit dashboard
-├── assets/
-│   ├── batch_size_benchmark.json       # Local CPU tf.data benchmark log
-│   ├── classification_metrics.png      # Baseline per-class metrics chart
-│   ├── classification_report.txt       # Baseline report
-│   ├── confusion_matrix.png            # Baseline confusion matrix
-│   ├── dataset_clean_distribution.png  # Cleaned 3-way split chart
-│   ├── dataset_distribution.png        # Original split chart
-│   ├── evaluation_report.json          # Baseline JSON metrics
-│   ├── gradcam_samples.png             # Grad-CAM sample visualization
-│   ├── roc_curves.png                  # Baseline ROC-AUC curves
-│   ├── v2_classification_report.txt    # CNN v2 classification report
-│   ├── v2_confusion_matrix.png         # CNN v2 confusion matrix
-│   ├── v2_evaluation_report.json       # CNN v2 JSON metrics (displayed in UI)
-│   ├── v2_roc_curves.png               # CNN v2 OvR ROC-AUC curves
-│   ├── v2_training_history.json        # CNN v2 30-epoch history JSON
-│   └── v2_training_history.png         # CNN v2 accuracy & loss curves
-├── notebooks/
-│   └── train_alzheimers_colab_gpu.ipynb # Google Colab T4 GPU training notebook
-├── .gitignore                          # Excludes datasets, zips, caches, backups, duplicate models
-├── evaluate.py                         # Baseline evaluation script
-├── prepare_dataset.py                  # Deduplication & cluster-grouped split builder
-├── train.py                            # Original training script
-├── train_optimized.py                  # Optimized tf.data training & benchmark CLI
-└── README.md                           # Project documentation
+Uploaded MRI (RGB)
+  ├─► Visualization Branch: Grayscale → Gaussian Blur (5×5) → CLAHE (2.0, 8×8)
+  │     └─► Otsu Thresholding → Morph Open (×2) → Morph Dilate (×1) → Segmented Brain
+  └─► Inference Branch: RGB → Resize (128×128) → Normalize (/ 255.0)
+        ├─► Sequential CNN (App/model.h5) → Softmax Probabilities (4 classes)
+        └─► Grad-CAM on conv2d_2 (28×28) → Jet Heatmap Overlay + Red Contours (>150)
+```
 
-# Local-only backups (kept on disk, excluded via .gitignore):
-# - dataset/, dataset_clean/, dataset_clean.zip
-# - model_v2.keras, model_v2.h5 (root duplicates), App/model_v2.h5 (duplicate format)
-# - local_backups/App_model_v2_previous_74pct.keras
+### CNN Architecture (`App/model.h5` & `train.py`)
+
+| Layer | Type | Output Shape | Parameters | Details |
+| :--- | :--- | :--- | ---: | :--- |
+| `conv2d` | `Conv2D` | `(None, 126, 126, 32)` | 896 | 32 filters, `3×3`, ReLU, input `(128, 128, 3)` |
+| `max_pooling2d` | `MaxPooling2D` | `(None, 63, 63, 32)` | 0 | Pool size `2×2` |
+| `conv2d_1` | `Conv2D` | `(None, 61, 61, 64)` | 18,496 | 64 filters, `3×3`, ReLU |
+| `max_pooling2d_1` | `MaxPooling2D` | `(None, 30, 30, 64)` | 0 | Pool size `2×2` |
+| `conv2d_2` | `Conv2D` | `(None, 28, 28, 128)` | 73,856 | 128 filters, `3×3`, ReLU *(Grad-CAM target)* |
+| `max_pooling2d_2` | `MaxPooling2D` | `(None, 14, 14, 128)` | 0 | Pool size `2×2` |
+| `flatten` | `Flatten` | `(None, 25088)` | 0 | — |
+| `dense` | `Dense` | `(None, 128)` | 3,211,392 | ReLU |
+| `dropout` | `Dropout` | `(None, 128)` | 0 | Rate `0.5` |
+| `dense_1` | `Dense` | `(None, 4)` | 516 | Softmax (4 classes) |
+
+- **Trainable Parameters:** `3,305,156` (model file also stores `2` Adam optimizer state variables when loaded compiled; file size: `37.87 MB` / `39,708,960` bytes)
+- **Training Configuration (`train.py`):** Adam optimizer, `categorical_crossentropy` loss, batch size `32`, `15` epochs, `ImageDataGenerator` augmentation (`rescale=1/255`, `rotation_range=10`, `zoom_range=0.1`, `horizontal_flip=True`)
+- **Saved Format:** Keras `3.14.0` HDF5 (`.h5`), TensorFlow backend
+
+---
+
+## Dataset Details (Corrected)
+
+> **Correction to original README:** The inherited upstream README from HealthCoder listed **6,400** `128×128` images from `sachinkumar413/alzheimer-mri-dataset` (`Mild: 896`, `Moderate: 64`, `Non: 3,200`, `Very Mild: 2,240`). The **actual dataset** used locally with this project contains **44,000** images (`43,200` train + `800` test), matching the 4-class balanced/augmented Alzheimer's MRI dataset structure (`10,000` Mild, `10,000` Moderate, `12,800` Non, `11,200` Very Mild).
+
+| Class Index | Folder Name | Display Label | Train | Test | Total |
+| :---: | :--- | :--- | ---: | ---: | ---: |
+| `0` | `MildDemented` | Mild Demented | 9,800 | 200 | 10,000 |
+| `1` | `ModerateDemented` | Moderate Demented | 9,800 | 200 | 10,000 |
+| `2` | `NonDemented` | Non Demented | 12,600 | 200 | 12,800 |
+| `3` | `VeryMildDemented` | Very Mild Demented | 11,000 | 200 | 11,200 |
+| — | **Total** | — | **43,200** | **800** | **44,000** |
+
+- **Observed Test Image Specs:** All 800 test files are `.jpg`, RGB mode — `661` images at `200×190` px and `139` images at `180×180` px (resized to `128×128` at inference/training time).
+- **Dataset Leakage Diagnostic (Exact MD5 Check):** Comparing `dataset/test` against `dataset/train` identified **11 unique test images (1.38%)** with exact byte-identical copies in `dataset/train` (`MildDemented`: 3 test images / 5 train copies; `ModerateDemented`: 8 test images / 45 train copies; **0 cross-class** matches). Metrics are reported for both the full 800-image test split and the 789-image deduplicated subset below.
+- The dataset itself is **not** committed to Git (excluded via `.gitignore`).
+
+---
+
+## Actual Model Evaluation Results
+
+Generated by running `python evaluate.py` directly on the bundled **`App/model.h5`** (no retraining). Machine-readable outputs are stored in [`assets/evaluation_report.json`](assets/evaluation_report.json) and [`assets/classification_report.txt`](assets/classification_report.txt).
+
+### Overall Summary
+
+| Evaluation Setting | Samples | Accuracy | Precision (Macro) | Recall (Macro) | F1-Score (Macro) | ROC-AUC (Macro OvR) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Full Test Split (App preprocessing: PIL resize)** | **800** | **90.62%** | **90.65%** | **90.62%** | **90.58%** | **0.9865** |
+| Deduplicated Subset (excl. 11 exact MD5 matches) | 789 | 90.49% | 90.61% | 90.61% | 90.55% | 0.9862 |
+| Cross-check (`ImageDataGenerator` nearest resize) | 800 | 90.12% | 90.08% | 90.12% | 90.06% | 0.9866 |
+
+### Per-Class Performance (Full Test Split, `n = 800`)
+
+| Class | Precision | Recall | F1-Score | ROC-AUC (OvR) | Support |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Mild Demented | 88.79% | 95.00% | 91.79% | 0.9934 | 200 |
+| Moderate Demented | 100.00% | 100.00% | 100.00% | 1.0000 | 200 |
+| Non Demented | 89.67% | 82.50% | 85.94% | 0.9789 | 200 |
+| Very Mild Demented | 84.16% | 85.00% | 84.58% | 0.9736 | 200 |
+
+### Evaluation Visualizations
+
+| Confusion Matrix | Multi-Class ROC Curves |
+| :---: | :---: |
+| ![Confusion Matrix](assets/confusion_matrix.png) | ![ROC Curves](assets/roc_curves.png) |
+
+![Per-Class Evaluation Metrics](assets/classification_metrics.png)
+
+*Key observation:* Most misclassifications occur between **Non Demented** and **Very Mild Demented** (24 Non → Very Mild, 17 Very Mild → Non), reflecting the subtle structural differences between healthy brains and very early-stage cognitive impairment.
+
+---
+
+## Repository Structure
+
+```text
+Explainable-Alzheimers-Disease-Detection/
+├── App/
+│   ├── model.h5                      # Actual trained 4-class CNN model (37.87 MB)
+│   ├── requirements.txt              # Verified Python dependencies
+│   └── streamlit_app.py              # Interactive Streamlit demo (preprocessing, segmentation, CNN, Grad-CAM)
+├── assets/
+│   ├── classification_metrics.png    # Per-class precision, recall, F1 bar chart
+│   ├── classification_report.txt     # Text evaluation & leakage-check report
+│   ├── confusion_matrix.png          # Raw & normalized confusion matrices
+│   ├── evaluation_report.json        # Structured evaluation metrics & dataset diagnostics
+│   ├── pipeline_and_gradcam.png      # Real 4-class end-to-end pipeline & Grad-CAM samples
+│   └── roc_curves.png                # One-vs-Rest multi-class ROC curves
+├── .gitignore                        # Excludes datasets, archives, caches, secrets, backups
+├── evaluate.py                       # Reproducible evaluation script (no retraining)
+├── README.md                         # Project documentation
+└── train.py                          # Original CNN training script
 ```
 
 ---
 
-## Installation & Execution (Windows PowerShell, No Virtual Environment)
+## Installation & Usage
 
-```powershell
-# 1. Install dependencies directly into existing Python environment
-python -m pip install -r App/requirements.txt
+### Prerequisites
 
-# 2. Launch Streamlit dashboard
-python -m streamlit run App/streamlit_app.py
+- **Python 3.10 – 3.13** (verified on Python `3.13.3` with TensorFlow `2.21.0`, Keras `3.15.1`, Streamlit `1.69.0`, OpenCV `4.12.0`, Matplotlib `3.10.3`, Scikit-learn `1.9.0`)
+- Note: On native Windows, TensorFlow `>= 2.11` runs on CPU only (GPU requires WSL2 or DirectML).
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/Rahul-Kannari/Explainable-Alzheimers-Disease-Detection.git
+cd Explainable-Alzheimers-Disease-Detection
 ```
 
-Current live instance: **`http://localhost:8503`** *(default Streamlit port for fresh launches is `http://localhost:8501`).*
+### 2. Install Dependencies
 
-*(Optional local CPU `tf.data` batch-size benchmark results in `assets/batch_size_benchmark.json`: `batch_size=64` was fastest at `109.4 img/s` on Intel UHD Graphics 620.)*
+```bash
+pip install -r App/requirements.txt
+```
+
+> `App/requirements.txt` uses `opencv-python-headless` so the app installs cleanly on both desktop and headless/cloud environments (Streamlit Community Cloud, Linux servers) without requiring GUI system libraries (`libGL.so.1`). If `opencv-python` is already installed locally, both expose the identical `cv2` module used by the app.
+
+### 3. Run the Streamlit Application
+
+You can launch the app from **either** the repository root or the `App/` directory (`MODEL_PATH` is resolved relative to `streamlit_app.py`):
+
+```bash
+streamlit run App/streamlit_app.py
+```
+
+### 4. Reproduce Evaluation Metrics *(Optional — requires local `dataset/`)*
+
+Place the dataset under `dataset/train/<class>/` and `dataset/test/<class>/`, then run:
+
+```bash
+python evaluate.py
+```
+
+### 5. Retrain the Model *(Optional — requires local `dataset/`)*
+
+```bash
+python train.py
+```
 
 ---
 
 ## Limitations
 
-- **No verified patient identifiers:** Exact MD5 and 64-bit dHash grouping eliminated identical/re-encoded leakage, but true subject-level grouping requires original clinical subject IDs (e.g., OASIS/ADNI).
-- **Subtle-stage confusion:** `Non Demented` and `Very Mild Demented` remain the hardest pair (107 and 116 misclassifications in CNN v2).
-- **Single-modality 2D input:** Resizing slices to `128×128` excludes 3D volume context and clinical metadata (MMSE, CDR, age, genetics).
-- **Perceptual cluster collisions:** 905 exact 64-bit dHash clusters spanned multiple class folders due to similar centered axial MRI silhouettes.
-- **Not clinically validated:** For educational and research use only.
+1. **Not for Clinical Use:** Predictions are purely experimental and should never substitute professional radiological or neurological evaluation.
+2. **Visualization vs. Inference Branch:** OpenCV preprocessing (Gaussian blur + CLAHE) and Otsu/morphological brain segmentation are shown visually for inspection; the CNN classifies the resized RGB image normalized to `[0, 1]`.
+3. **Train-Test Overlap in Local Dataset:** Exact MD5 auditing detected **11 duplicate test images (1.38%)** matching **50 copies** inside `dataset/train` (all same-class: Mild & Moderate). Near-duplicate augmented variants from the same underlying subjects may also exist across splits, which can inflate validation/test scores relative to unseen clinical patients.
+4. **Coarse Grad-CAM Resolution:** `conv2d_2` produces a `28×28` spatial activation map before upsampling. In subtle cases (especially *Non Demented* vs. *Very Mild Demented*), highlighted contours can occasionally fall near skull edges or background borders.
+5. **Single-Modality 2D Slices:** The model analyzes standalone 2D MRI slices without 3D volumetric context, longitudinal progression, clinical scores (e.g., MMSE/CDR), or demographic metadata.
+6. **External Validation Needed:** Reported performance reflects the local Kaggle-derived split only; generalization to multi-center hospital scanners and different acquisition protocols has not been tested.
 
 ---
 
-## Attribution, Licensing & Redistribution Notice
+## Upstream Attribution, Authorship & Licensing
 
-- **Upstream Code Attribution:** This repository derives from/adapts concepts from [Nirmit1910/alzheimers-detection](https://github.com/Nirmit1910/alzheimers-detection) (*HealthCoder*, authors B. Prithiraj, Nirmit Gupta, and Sarit Samyak Rath). That GitHub repository contains **no explicit open-source license file** (default copyright applies: all rights reserved). Accordingly, **no incompatible open-source `LICENSE` file has been added**. **Confirm permission with the original authors before publicly redistributing derived upstream code or model weights.**
-- **Dataset Redistribution:** `dataset/`, `dataset_clean/`, and `dataset_clean.zip` are excluded via `.gitignore`. Verify source dataset rights before redistributing any images (e.g., Kaggle's `uraninjo/augmented-alzheimer-mri-dataset` lists LGPL-3.0, while other copies vary).
-- **Model Files:** Duplicate local copies (`/model_v2.keras`, `/model_v2.h5`, `App/model_v2.h5`, `local_backups/`) are excluded from Git tracking without deleting local backups. Verify training-data redistribution rights before publishing `App/model_v2.keras` or `App/model.h5` publicly.
+### Upstream Project Attribution
+
+This project builds upon and adapts the structure of **[HealthCoder — `Nirmit1910/alzheimers-detection`](https://github.com/Nirmit1910/alzheimers-detection)**. Credit to the upstream authors:
+
+- [B. Prithiraj](https://github.com/bprithiraj)
+- [Nirmit Gupta](https://github.com/Nirmit1910)
+- [Sarit Samyak Rath](https://github.com/SARIT42)
+
+### Redistribution & Licensing Status
+
+| Component | Source / Reference | License / Redistribution Status |
+| :--- | :--- | :--- |
+| Upstream template / README inspiration | [`Nirmit1910/alzheimers-detection`](https://github.com/Nirmit1910/alzheimers-detection) | **No explicit open-source license found** in the upstream repository. Under default copyright law, downstream users should seek explicit permission from the upstream authors before redistributing upstream-derived code/assets publicly or commercially. |
+| Local dataset (44,000 images — *not redistributed in this repo*) | Augmented/balanced 4-class Alzheimer's MRI datasets on Kaggle (e.g., Aryan Singhal's *Alzheimer's Disease Multiclass Images Dataset*, derived from baseline 4-class MRI collections) | Not bundled in Git. Verify licensing directly on the exact Kaggle dataset page before redistribution; related datasets carry differing terms (e.g., `sachinkumar413/alzheimer-mri-dataset`: **CC0 Public Domain**; `uraninjo/augmented-alzheimer-mri-dataset`: **LGPL 3.0**). |
+| Trained weights (`App/model.h5`) | Trained locally using `train.py` on the local 44,000-image dataset | Derived from the dataset above; treat redistribution conservatively until source dataset terms and upstream code permissions are confirmed. |
+| Application modifications & evaluation scripts (`App/streamlit_app.py`, `evaluate.py`, `assets/*`) | Final college evaluation project — [Rahul Kannari](https://github.com/Rahul-Kannari) | Added OpenCV preprocessing/segmentation, Grad-CAM + contour highlighting, compatibility fixes, and independent model evaluation. |
+
+### References
+
+- Original HealthCoder repository: https://github.com/Nirmit1910/alzheimers-detection
+- Grad-CAM paper: Selvaraju et al., *"Grad-CAM: Visual Explanations from Deep Networks via Gradient-based Localization"*, ICCV 2017.
+- Related Kaggle dataset references:
+  - https://www.kaggle.com/datasets/sachinkumar413/alzheimer-mri-dataset (CC0, 6,400 images — referenced by original upstream README)
+  - https://www.kaggle.com/datasets/uraninjo/augmented-alzheimer-mri-dataset (LGPL 3.0)

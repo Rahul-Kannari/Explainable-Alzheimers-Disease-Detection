@@ -1,59 +1,59 @@
-# Large MRI datasets (keep locally; do not push ~400 MB images to GitHub)
+# Datasets and archives
 dataset/
-dataset_clean/
+data/
+datasets/
 *.zip
-
-# Local backups & duplicate model copies (keep locally; track only App/model_v2.keras & App/model.h5)
-local_backups/
-/model_v2.keras
-/model_v2.h5
-App/model_v2.h5
 *.tar
 *.tar.gz
+*.rar
 *.7z
 
-# Python cache & bytecode
+# Model backups and temporary checkpoints (keep final App/model.h5)
+*.bak
+*.backup
+*_backup.*
+*.h5.bak
+*.keras
+model_v2*
+checkpoints/
+
+# Python caches and build artifacts
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
-
-# Virtual environments
-.venv/
-venv/
-env/
-ENV/
-venv.bak/
-env.bak/
-
-# Environment variables & secrets
-.env
-.env.*
-!.env.example
-.streamlit/secrets.toml
-
-# Logs & temporary files
-*.log
-*.tmp
-*.temp
-*.bak
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# IDE & editor settings
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# Jupyter checkpoints
-.ipynb_checkpoints/
-
-# Distribution / build artifacts
 build/
 dist/
 *.egg-info/
 .pytest_cache/
-.mypy_cache/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env/
+ENV/
+
+# Secrets and local environment configs
+.env
+.env.*
+*.pem
+*.key
+secrets.toml
+.streamlit/secrets.toml
+
+# IDE, OS, and editor artifacts
+.vscode/
+.idea/
+.sixth/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*.log
+*.tmp
+
+# Staging / scratch folders (if present locally)
+github_staging/

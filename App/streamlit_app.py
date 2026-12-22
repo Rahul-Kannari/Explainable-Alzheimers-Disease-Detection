@@ -1,720 +1,647 @@
-"""Alzheimer's Disease Detection System — Streamlit Dashboard.
-
-Provides single MRI classification with 4-class probabilities and Grad-CAM
-explainability, batch MRI classification with CSV export, and exploratory
-CSV analysis. For educational and research purposes only.
-"""
-
-import io
-import json
-import os
-
-import matplotlib
-import matplotlib.pyplot as plt
+from pathlib import Path
+import streamlit as st
 import numpy as np
 import pandas as pd
-import seaborn as sns
-import streamlit as st
+import matplotlib
+import matplotlib.pyplot as plt
+from PIL import Image
 import tensorflow as tf
-from PIL import Image, UnidentifiedImageError
+import seaborn as sns
+import cv2
 
-# ---------------- PAGE CONFIG ----------------
-st.set_page_config(
-    page_title="Alzheimer's Disease Detection System",
-    page_icon="🧠",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
+st.set_page_config(page_title="Alzheimer Detection", layout="wide")
 
-# ---------------- STYLING ----------------
-st.markdown(
-    """
-    <style>
-        .hero-box {
-            background: linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%);
-            padding: 1.5rem 2rem;
-            border-radius: 14px;
-            color: #F8FAFC;
-            margin-bottom: 1.25rem;
-            border: 1px solid rgba(148, 163, 184, 0.25);
-        }
-        .hero-box h1 {
-            margin: 0 0 0.35rem 0;
-            font-size: 1.95rem;
-            font-weight: 700;
-            color: #FFFFFF;
-        }
-        .hero-box p {
-            margin: 0;
-            font-size: 0.98rem;
-            color: #CBD5E1;
-        }
-        .disclaimer-box {
-            background-color: #FEF3C7;
-            border-left: 4px solid #D97706;
-            color: #78350F;
-            padding: 0.75rem 1rem;
-            border-radius: 6px;
-            font-size: 0.88rem;
-            margin-bottom: 1rem;
-        }
-        .pred-card {
-            background: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            border-left: 5px solid #2563EB;
-            border-radius: 10px;
-            padding: 1rem 1.2rem;
-            margin-bottom: 0.9rem;
-        }
-        .pred-card-label {
-            font-size: 0.78rem;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            color: #64748B;
-            font-weight: 600;
-        }
-        .pred-card-value {
-            font-size: 1.55rem;
-            font-weight: 700;
-            color: #0F172A;
-            margin-top: 0.15rem;
-        }
-        .stage-badge {
-            display: inline-block;
-            padding: 0.2rem 0.6rem;
-            border-radius: 999px;
-            font-size: 0.78rem;
-            font-weight: 600;
-            margin-top: 0.25rem;
-        }
-        .footer-note {
-            text-align: center;
-            color: #64748B;
-            font-size: 0.8rem;
-            margin-top: 2.5rem;
-            padding-top: 1rem;
-            border-top: 1px solid #E2E8F0;
-        }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+MODEL_PATH = Path(__file__).resolve().parent / "model.h5"
 
-# ---------------- CONSTANTS ----------------
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.dirname(BASE_DIR)
-ASSETS_DIR = os.path.join(PROJECT_ROOT, "assets")
-MODEL_CANDIDATES = [
-    ("CNN v2 (model_v2.keras)", os.path.join(BASE_DIR, "model_v2.keras")),
-    ("CNN v2 (model_v2.h5)", os.path.join(BASE_DIR, "model_v2.h5")),
-    ("Baseline CNN (model.h5)", os.path.join(BASE_DIR, "model.h5")),
-]
-V2_METRICS_PATH = os.path.join(ASSETS_DIR, "v2_evaluation_report.json")
-V1_METRICS_PATH = os.path.join(ASSETS_DIR, "evaluation_report.json")
-IMG_SIZE = (128, 128)
-LAST_CONV_LAYER = "conv2d_2"
-MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB per uploaded image
+# ---------------- LOAD MODEL ----------------
+@st.cache_resource
+def load_model():
+    return tf.keras.models.load_model(MODEL_PATH, compile=False)
 
-CLASSES = [
+model = load_model()
+
+# ---------------- CLASS LABELS ----------------
+classes = [
     "Mild Demented",
     "Moderate Demented",
     "Non Demented",
-    "Very Mild Demented",
+    "Very Mild Demented"
 ]
 
-CLASS_COLORS = {
-    "Mild Demented": "#F59E0B",
-    "Moderate Demented": "#EF4444",
-    "Non Demented": "#10B981",
-    "Very Mild Demented": "#3B82F6",
-}
-
-
-# ---------------- LOAD MODEL ----------------
-@st.cache_resource(show_spinner="Loading CNN model...")
-def load_model(path: str, file_mtime: float):
-    """Cache model keyed by both path and modification time to prevent stale reloads."""
-    return tf.keras.models.load_model(path)
-
-
-@st.cache_data(show_spinner=False)
-def load_metrics_json(path: str) -> dict | None:
-    if not os.path.exists(path):
-        return None
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            return json.load(fh)
-    except Exception:
-        return None
-
-
-available_models = [(label, p) for label, p in MODEL_CANDIDATES if os.path.exists(p)]
-if not available_models:
-    st.error(
-        f"No trained model file found inside `{BASE_DIR}`. "
-        "Expected `model_v2.keras`, `model_v2.h5`, or `model.h5`."
-    )
-    st.stop()
-
-with st.sidebar:
-    st.header("Navigation")
-    mode = st.radio(
-        "Select Mode",
-        ["Single Image", "Multiple Images", "CSV Analysis"],
-        index=0,
-    )
-    model_labels = [label for label, _ in available_models]
-    selected_model_label = st.selectbox(
-        "Active Model",
-        model_labels,
-        index=0,
-        help="Defaults to CNN v2 (model_v2.keras) trained on the deduplicated dataset_clean/ split.",
-    )
-    MODEL_PATH = dict(available_models)[selected_model_label]
-
-try:
-    model = load_model(MODEL_PATH, os.path.getmtime(MODEL_PATH))
-except Exception as exc:
-    st.error(f"Failed to load model from `{MODEL_PATH}`: {exc}")
-    st.stop()
-
-
-# ---------------- IMAGE & GRAD-CAM HELPERS ----------------
-def load_validated_image(uploaded_file) -> Image.Image:
-    """Validate upload size and decode into a PIL Image."""
-    raw = uploaded_file.getvalue()
-    if not raw:
-        raise ValueError("Uploaded file is empty.")
-    if len(raw) > MAX_IMAGE_BYTES:
-        raise ValueError(
-            f"File exceeds the {MAX_IMAGE_BYTES // (1024 * 1024)} MB size limit."
-        )
-    try:
-        image = Image.open(io.BytesIO(raw))
-        image.load()
-    except (UnidentifiedImageError, OSError) as exc:
-        raise ValueError(f"Invalid or corrupted image file: {exc}") from exc
+# ---------------- PREPROCESS ----------------
+def preprocess_image(image):
+    image = image.convert("RGB")
+    image = image.resize((128,128))
+    image = np.array(image) / 255.0
+    image = np.expand_dims(image, axis=0)
     return image
 
+def apply_preprocessing_and_segmentation(image):
+    # Convert PIL Image to OpenCV format (numpy array)
+    img_array = np.array(image.convert('RGB'))
+    
+    # 1. Grayscale
+    gray = cv2.cvtColor(img_array, cv2.COLOR_RGB2GRAY)
+    
+    # 2. Preprocessing: Noise reduction and CLAHE (Contrast Enhancement)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    preprocessed_gray = clahe.apply(blurred)
+    # Convert back to RGB for display
+    preprocessed_rgb = cv2.cvtColor(preprocessed_gray, cv2.COLOR_GRAY2RGB)
+    
+    # 3. Segmentation: Otsu's Thresholding to find brain mask
+    _, thresholded = cv2.threshold(preprocessed_gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    
+    # Apply morphological operations to clean up the mask
+    kernel = np.ones((3,3), np.uint8)
+    mask = cv2.morphologyEx(thresholded, cv2.MORPH_OPEN, kernel, iterations=2)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_DILATE, kernel, iterations=1)
+    
+    # Highlight segmented region on original image
+    segmented = cv2.bitwise_and(img_array, img_array, mask=mask)
+    
+    return Image.fromarray(preprocessed_rgb), Image.fromarray(segmented)
 
-def preprocess_image(image: Image.Image) -> np.ndarray:
-    """Convert to RGB, resize to 128x128, normalize to [0, 1], and add batch dim."""
-    rgb = image.convert("RGB").resize(IMG_SIZE, Image.Resampling.BILINEAR)
-    arr = np.asarray(rgb, dtype=np.float32) / 255.0
-    return np.expand_dims(arr, axis=0)
-
-
-def find_last_conv_layer(keras_model, preferred: str = LAST_CONV_LAYER) -> int:
-    """Return layer index of the preferred Conv2D layer, or the last Conv2D layer."""
-    for idx, layer in enumerate(keras_model.layers):
-        if layer.name == preferred:
-            return idx
-    for idx in range(len(keras_model.layers) - 1, -1, -1):
-        if isinstance(keras_model.layers[idx], tf.keras.layers.Conv2D):
-            return idx
-    raise ValueError("No Conv2D layer found in model for Grad-CAM.")
-
-
-def compute_gradcam(
-    img_array: np.ndarray, keras_model, class_index: int | None = None
-) -> tuple[np.ndarray, np.ndarray]:
-    """Compute a [0, 1] Grad-CAM heatmap and softmax predictions for Keras 3 Sequential CNNs."""
-    conv_idx = find_last_conv_layer(keras_model)
-    x = tf.cast(img_array, tf.float32)
+# ---------------- GRAD-CAM ----------------
+def get_gradcam_heatmap(img_array, model, last_conv_layer_name, pred_index=None):
+    # Rebuild the model functionally to avoid Keras Sequential 'output' bugs
+    inputs = tf.keras.Input(shape=img_array.shape[1:])
+    x = inputs
+    last_conv_output = None
+    for layer in model.layers:
+        x = layer(x)
+        if layer.name == last_conv_layer_name:
+            last_conv_output = x
+            
+    grad_model = tf.keras.Model(inputs, [last_conv_output, x])
 
     with tf.GradientTape() as tape:
-        for layer in keras_model.layers[: conv_idx + 1]:
-            x = layer(x, training=False)
-        conv_outputs = x
-        tape.watch(conv_outputs)
+        last_conv_layer_output, preds = grad_model(img_array)
+        if pred_index is None:
+            pred_index = tf.argmax(preds[0])
+        class_channel = preds[:, pred_index]
 
-        y = conv_outputs
-        for layer in keras_model.layers[conv_idx + 1 :]:
-            y = layer(y, training=False)
-        preds = y
-
-        target_idx = tf.argmax(preds[0]) if class_index is None else tf.constant(class_index)
-        class_channel = preds[:, target_idx]
-
-    grads = tape.gradient(class_channel, conv_outputs)
-    if grads is None:
-        return np.zeros(conv_outputs.shape[1:3], dtype=np.float32), preds.numpy()[0]
-
+    grads = tape.gradient(class_channel, last_conv_layer_output)
     pooled_grads = tf.reduce_mean(grads, axis=(0, 1, 2))
-    conv_map = conv_outputs[0]
-    heatmap = tf.squeeze(conv_map @ pooled_grads[..., tf.newaxis])
-    heatmap = tf.maximum(heatmap, 0.0)
+
+    last_conv_layer_output = last_conv_layer_output[0]
+    heatmap = last_conv_layer_output @ pooled_grads[..., tf.newaxis]
+    heatmap = tf.squeeze(heatmap)
+
+    heatmap = tf.maximum(heatmap, 0)
     max_val = tf.math.reduce_max(heatmap)
-    heatmap = (heatmap / max_val) if max_val > 0 else tf.zeros_like(heatmap)
-    return heatmap.numpy(), preds.numpy()[0]
+    if max_val > 0:
+        heatmap = heatmap / max_val
+    return heatmap.numpy()
 
+def draw_gradcam_overlay(img, heatmap, alpha=0.4):
+    img_array = np.array(img.convert('RGB'))
+    heatmap = np.uint8(255 * heatmap)
 
-def create_gradcam_overlay(
-    image: Image.Image, heatmap: np.ndarray, alpha: float = 0.45
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return (original_128x128, colored_heatmap, overlay_image) arrays in [0, 1]."""
-    orig = np.asarray(
-        image.convert("RGB").resize(IMG_SIZE, Image.Resampling.BILINEAR), dtype=np.float32
-    ) / 255.0
-    hm_resized = np.asarray(
-        Image.fromarray(np.uint8(np.clip(heatmap, 0.0, 1.0) * 255)).resize(
-            IMG_SIZE, Image.Resampling.BILINEAR
-        ),
-        dtype=np.float32,
-    ) / 255.0
-    hm_color = matplotlib.colormaps["jet"](hm_resized)[..., :3]
-    overlay = np.clip((1.0 - alpha) * orig + alpha * hm_color, 0.0, 1.0)
-    return orig, hm_color, overlay
+    jet = matplotlib.colormaps["jet"]
+    jet_colors = jet(np.arange(256))[:, :3]
+    jet_heatmap = jet_colors[heatmap]
 
+    jet_heatmap = tf.keras.preprocessing.image.array_to_img(jet_heatmap)
+    jet_heatmap = jet_heatmap.resize((img_array.shape[1], img_array.shape[0]))
+    jet_heatmap = tf.keras.preprocessing.image.img_to_array(jet_heatmap)
 
-def plot_probability_bars(probs: np.ndarray, highlight_idx: int):
-    """Build a clean horizontal probability bar chart for all 4 classes."""
-    fig, ax = plt.subplots(figsize=(6.4, 3.0))
-    order = np.argsort(probs)
-    labels = [CLASSES[i] for i in order]
-    values = [float(probs[i]) * 100.0 for i in order]
-    colors = [CLASS_COLORS[lbl] for lbl in labels]
-    edge_colors = ["#0F172A" if order[k] == highlight_idx else "#CBD5E1" for k in range(len(order))]
-    widths = [1.5 if order[k] == highlight_idx else 0.7 for k in range(len(order))]
+    superimposed_img = jet_heatmap * alpha + img_array * (1 - alpha)
+    superimposed_img = np.clip(superimposed_img, 0, 255).astype(np.uint8)
+    
+    # Find contours for the most active regions to outline them
+    _, thresholded = cv2.threshold(heatmap, 150, 255, cv2.THRESH_BINARY)
+    thresholded = cv2.resize(thresholded, (img_array.shape[1], img_array.shape[0]))
+    contours, _ = cv2.findContours(thresholded, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    
+    # Draw contours (outline) in red (255, 0, 0)
+    cv2.drawContours(superimposed_img, contours, -1, (255, 0, 0), 2)
 
-    bars = ax.barh(labels, values, color=colors, edgecolor=edge_colors, linewidth=widths)
-    ax.set_xlim(0, 112)
-    ax.set_xlabel("Probability (%)")
-    ax.set_title("Class Probability Distribution", fontsize=11, fontweight="bold")
-    ax.grid(axis="x", linestyle="--", alpha=0.35)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    for bar, val in zip(bars, values):
-        ax.text(val + 1.5, bar.get_y() + bar.get_height() / 2, f"{val:.2f}%", va="center", fontsize=9)
-    fig.tight_layout()
-    return fig
+    return Image.fromarray(superimposed_img)
 
+# ---------------- UI ----------------
+st.title("🧠 Alzheimer's Disease Detection System")
 
-# ---------------- HEADER ----------------
-st.markdown(
-    """
-    <div class="hero-box">
-        <h1>🧠 Alzheimer's Disease Detection System</h1>
-        <p>Deep learning MRI classification with 4-class probability scoring, Grad-CAM explainability, batch CSV export, and exploratory CSV analytics.</p>
-    </div>
-    <div class="disclaimer-box">
-        <strong>Medical Disclaimer:</strong> This application is intended strictly for <strong>educational and research purposes</strong>.
-        It is <strong>not</strong> a certified medical device and must <strong>not</strong> be used for clinical diagnosis or patient treatment decisions.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+mode = st.radio("Select Mode", ["Single Image", "Multiple Images"])
 
-# ---------------- MODEL EVALUATION STRIP ----------------
-v2_metrics = load_metrics_json(V2_METRICS_PATH)
-v1_metrics = load_metrics_json(V1_METRICS_PATH)
-
-is_v2_active = "v2" in selected_model_label.lower()
-if is_v2_active and v2_metrics:
-    rep = v2_metrics.get("classification_report", {})
-    macro = rep.get("macro avg", {})
-    cm_arr = np.array(v2_metrics.get("confusion_matrix", []))
-    total_n = int(cm_arr.sum()) if cm_arr.size else 6530
-    correct_n = int(np.trace(cm_arr)) if cm_arr.size else 0
-    incorrect_n = total_n - correct_n
-
-    with st.expander(
-        f"📊 Active Model Evaluation Metrics — {selected_model_label} (dataset_clean/test, n = {total_n:,})",
-        expanded=True,
-    ):
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Accuracy", f"{v2_metrics['accuracy'] * 100:.2f}%")
-        m2.metric("Macro Precision", f"{macro.get('precision', 0) * 100:.2f}%")
-        m3.metric("Macro Recall", f"{macro.get('recall', 0) * 100:.2f}%")
-        m4.metric("Macro F1-Score", f"{macro.get('f1-score', 0) * 100:.2f}%")
-
-        m5, m6, m7, m8 = st.columns(4)
-        m5.metric("Macro ROC-AUC", f"{v2_metrics['roc_auc_macro'] * 100:.2f}%")
-        m6.metric("Micro ROC-AUC", f"{v2_metrics['roc_auc_micro'] * 100:.2f}%")
-        m7.metric("Test Loss", f"{v2_metrics['loss']:.4f}")
-        m8.metric("Correct / Incorrect", f"{correct_n:,} / {incorrect_n:,}")
-
-        st.caption(
-            "Evaluated on deduplicated, exact MD5 & 64-bit dHash cluster-grouped "
-            "`dataset_clean/test/` (n = 6,530; 0 MD5/dHash overlap with train/val). "
-            "Note: reliable patient IDs are not available in the source dataset."
-        )
-elif not is_v2_active and v1_metrics:
-    rep = v1_metrics.get("classification_report", {})
-    macro = rep.get("macro avg", {})
-    with st.expander(
-        f"📊 Active Model Evaluation Metrics — {selected_model_label} (original dataset/test, n = {v1_metrics.get('samples', 800):,})",
-        expanded=False,
-    ):
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Accuracy", f"{v1_metrics['test_accuracy'] * 100:.2f}%")
-        m2.metric("Macro Precision", f"{macro.get('precision', 0) * 100:.2f}%")
-        m3.metric("Macro Recall", f"{macro.get('recall', 0) * 100:.2f}%")
-        m4.metric("Macro F1-Score", f"{macro.get('f1-score', 0) * 100:.2f}%")
-        st.caption(
-            "Caveat: Baseline `model.h5` was evaluated on original `dataset/test` "
-            "(used as `validation_data` during training with 11 exact MD5 overlaps)."
-        )
-
-
-# ---------------- SIDEBAR ----------------
-with st.sidebar:
-    st.divider()
-    st.subheader("Grad-CAM Settings")
-    enable_gradcam = st.checkbox("Enable Grad-CAM heatmap", value=True)
-    gradcam_alpha = st.slider(
-        "Heatmap overlay opacity",
-        min_value=0.15,
-        max_value=0.85,
-        value=0.45,
-        step=0.05,
-        disabled=not enable_gradcam,
-    )
-
-    st.divider()
-    st.subheader("Model Summary")
-    st.caption(f"**File:** `App/{os.path.basename(MODEL_PATH)}`")
-    st.caption(f"**Input:** `128 × 128 × 3` (RGB, `[0, 1]`)")
-    st.caption(f"**Parameters:** `{model.count_params():,}`")
-    st.caption(f"**Classes:** {len(CLASSES)}")
-    for cls in CLASSES:
-        st.caption(f"• {cls}")
-
-    st.divider()
-    if is_v2_active:
-        st.caption(
-            "Active model (`CNN v2`) trained on `dataset_clean/` (30,478 train / 6,530 val) "
-            "and evaluated on `dataset_clean/test/` (6,530 images, 0 MD5/dHash overlap). "
-            "True patient-level IDs are not available in source files."
-        )
-    else:
-        st.caption(
-            "Baseline `model.h5` caveat: evaluated on original `dataset/test` "
-            "(used as `validation_data` during training, 11 exact MD5 overlaps)."
-        )
-
-
-# ---------------- MODE 1: SINGLE IMAGE ----------------
+# ---------------- SINGLE IMAGE ----------------
 if mode == "Single Image":
-    st.subheader("Single MRI Scan Analysis")
-    file = st.file_uploader(
-        "Upload a brain MRI image (JPG, JPEG, PNG — max 15 MB)",
-        type=["jpg", "png", "jpeg"],
-        key="single_uploader",
-    )
+    file = st.file_uploader("Upload MRI Image", type=["jpg","png","jpeg"])
 
-    if file is not None:
-        try:
-            image = load_validated_image(file)
-        except ValueError as err:
-            st.error(f"Could not load `{file.name}`: {err}")
-            st.stop()
+    if file:
+        image = Image.open(file)
+        
+        preprocessed_img, segmented_img = apply_preprocessing_and_segmentation(image)
+        
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.image(image, caption="Original Image", use_container_width=True)
+        with col2:
+            st.image(preprocessed_img, caption="Preprocessed Image", use_container_width=True)
+        with col3:
+            st.image(segmented_img, caption="Segmented Brain", use_container_width=True)
 
-        col_img, col_info = st.columns([1, 1.35], gap="large")
-        with col_img:
-            st.image(image, caption=f"Uploaded: {file.name}", use_container_width=True)
-            meta1, meta2, meta3 = st.columns(3)
-            meta1.metric("Width", f"{image.size[0]} px")
-            meta2.metric("Height", f"{image.size[1]} px")
-            meta3.metric("Mode", image.mode)
+        if st.button("Predict"):
+            pred_array = preprocess_image(image)
+            pred = model.predict(pred_array)
+            idx = np.argmax(pred)
+            conf = np.max(pred)*100
 
-        with col_info:
-            target_option = st.selectbox(
-                "Grad-CAM target class",
-                ["Predicted Class"] + CLASSES,
-                help="Visualize regions supporting either the top prediction or any specific stage.",
-                disabled=not enable_gradcam,
-            )
-            run_clicked = st.button("Analyze MRI Scan", type="primary", use_container_width=True)
+            st.success(f"Diagnosis: {classes[idx]}")
+            st.info(f"Confidence: {conf:.2f}%")
+            
+            # Grad-CAM Visualization
+            last_conv_layer_name = None
+            for layer in reversed(model.layers):
+                if isinstance(layer, tf.keras.layers.Conv2D):
+                    last_conv_layer_name = layer.name
+                    break
+                    
+            if last_conv_layer_name:
+                heatmap = get_gradcam_heatmap(pred_array, model, last_conv_layer_name)
+                gradcam_img = draw_gradcam_overlay(image, heatmap)
+                st.write("### Model Focus Region")
+                st.image(gradcam_img, caption="Areas influencing the prediction (Outlined)", width=400)
 
-            if run_clicked:
-                try:
-                    with st.spinner("Running CNN inference..."):
-                        img_batch = preprocess_image(image)
-                        target_idx = (
-                            None if target_option == "Predicted Class" else CLASSES.index(target_option)
-                        )
-                        if enable_gradcam:
-                            heatmap, probs = compute_gradcam(img_batch, model, class_index=target_idx)
-                        else:
-                            probs = model.predict(img_batch, verbose=0)[0]
-                            heatmap = None
-
-                    pred_idx = int(np.argmax(probs))
-                    pred_label = CLASSES[pred_idx]
-                    pred_conf = float(probs[pred_idx]) * 100.0
-                    badge_color = CLASS_COLORS[pred_label]
-
-                    st.markdown(
-                        f"""
-                        <div class="pred-card" style="border-left-color: {badge_color};">
-                            <div class="pred-card-label">Predicted Classification</div>
-                            <div class="pred-card-value">{pred_label}</div>
-                            <span class="stage-badge" style="background:{badge_color}22; color:{badge_color};">
-                                Confidence: {pred_conf:.2f}%
-                            </span>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-
-                    # Full 4-class probability bar chart
-                    prob_fig = plot_probability_bars(probs, pred_idx)
-                    st.pyplot(prob_fig)
-                    plt.close(prob_fig)
-
-                    prob_df = pd.DataFrame(
-                        {
-                            "Class": CLASSES,
-                            "Probability (%)": [round(float(p) * 100.0, 2) for p in probs],
-                        }
-                    ).sort_values("Probability (%)", ascending=False, ignore_index=True)
-                    st.dataframe(prob_df, use_container_width=True, hide_index=True)
-
-                except Exception as exc:
-                    st.error(f"Prediction failed for `{file.name}`: {exc}")
-                    heatmap = None
-                    probs = None
-
-                # Grad-CAM section across full width below
-                if enable_gradcam and heatmap is not None:
-                    st.divider()
-                    cam_target_name = pred_label if target_idx is None else CLASSES[target_idx]
-                    st.subheader(f"Grad-CAM Explainability — Target: {cam_target_name}")
-                    st.caption(
-                        f"Highlights regions in the final convolutional layer (`{LAST_CONV_LAYER}`) "
-                        "that most strongly influenced the selected class score. Red/yellow = higher importance; "
-                        "blue = lower importance."
-                    )
-                    orig, hm_color, overlay = create_gradcam_overlay(image, heatmap, alpha=gradcam_alpha)
-                    g1, g2, g3 = st.columns(3)
-                    g1.image(orig, caption="Preprocessed MRI (128×128)", use_container_width=True, clamp=True)
-                    g2.image(hm_color, caption="Grad-CAM Heatmap", use_container_width=True, clamp=True)
-                    g3.image(overlay, caption=f"Overlay (opacity = {gradcam_alpha:.2f})", use_container_width=True, clamp=True)
-    else:
-        st.info("Upload a brain MRI image above to run classification, probability scoring, and Grad-CAM visualization.")
-
-
-# ---------------- MODE 2: MULTIPLE IMAGES ----------------
+# ---------------- MULTIPLE IMAGE ----------------
 elif mode == "Multiple Images":
-    st.subheader("Batch MRI Classification & CSV Export")
-    files = st.file_uploader(
-        "Upload multiple MRI images (JPG, JPEG, PNG — max 15 MB each)",
-        type=["jpg", "png", "jpeg"],
-        accept_multiple_files=True,
-        key="batch_uploader",
-    )
+    files = st.file_uploader("Upload Images", type=["jpg","png","jpeg"], accept_multiple_files=True)
 
     if files:
-        records = []
-        previews = []
-        errors = []
+        results = []
 
-        progress = st.progress(0, text="Processing uploaded images...")
-        total = len(files)
-        for i, file in enumerate(files):
-            try:
-                image = load_validated_image(file)
-                probs = model.predict(preprocess_image(image), verbose=0)[0]
-                pred_idx = int(np.argmax(probs))
-                label = CLASSES[pred_idx]
-                conf = float(probs[pred_idx]) * 100.0
+        for file in files:
+            image = Image.open(file)
+            preprocessed_img, segmented_img = apply_preprocessing_and_segmentation(image)
+            
+            st.write(f"### {file.name}")
+            
+            pred_array = preprocess_image(image)
+            pred = model.predict(pred_array)
+            idx = np.argmax(pred)
+            label = classes[idx]
+            
+            # Grad-CAM Visualization
+            last_conv_layer_name = None
+            for layer in reversed(model.layers):
+                if isinstance(layer, tf.keras.layers.Conv2D):
+                    last_conv_layer_name = layer.name
+                    break
+            
+            if last_conv_layer_name:
+                heatmap = get_gradcam_heatmap(pred_array, model, last_conv_layer_name)
+                gradcam_img = draw_gradcam_overlay(image, heatmap)
+            else:
+                gradcam_img = image # fallback
 
-                row = {
-                    "Filename": file.name,
-                    "Predicted Class": label,
-                    "Confidence (%)": round(conf, 2),
-                }
-                for cls_i, cls_name in enumerate(CLASSES):
-                    row[f"Prob: {cls_name} (%)"] = round(float(probs[cls_i]) * 100.0, 2)
-                records.append(row)
-                previews.append((file.name, image, label, conf))
-            except Exception as exc:
-                errors.append((file.name, str(exc)))
-            progress.progress((i + 1) / total, text=f"Processed {i + 1}/{total} images")
-        progress.empty()
+            col1, col2, col3, col4 = st.columns(4)
+            with col1:
+                st.image(image, caption="Original", use_container_width=True)
+            with col2:
+                st.image(preprocessed_img, caption="Preprocessed", use_container_width=True)
+            with col3:
+                st.image(segmented_img, caption="Segmented", use_container_width=True)
+            with col4:
+                st.image(gradcam_img, caption=f"Focus ({label})", use_container_width=True)
 
-        if errors:
-            for fname, msg in errors:
-                st.warning(f"Skipped `{fname}`: {msg}")
+            results.append(label)
+            st.write(f"{file.name} → **{label}**")
 
-        if records:
-            results_df = pd.DataFrame(records)
-            top_class = results_df["Predicted Class"].mode().iloc[0]
-            avg_conf = results_df["Confidence (%)"].mean()
+        # -------- BAR GRAPH --------
+        st.subheader("Prediction Summary")
 
-            k1, k2, k3, k4 = st.columns(4)
-            k1.metric("Processed", len(records))
-            k2.metric("Skipped / Errors", len(errors))
-            k3.metric("Most Common Class", top_class)
-            k4.metric("Mean Confidence", f"{avg_conf:.2f}%")
+        summary = pd.Series(results).value_counts()
 
-            st.divider()
-            col_chart, col_table = st.columns([1, 1.35], gap="large")
-            with col_chart:
-                st.markdown("#### Prediction Summary")
-                summary = results_df["Predicted Class"].value_counts()
-                fig, ax = plt.subplots(figsize=(6.0, 4.0))
-                bar_colors = [CLASS_COLORS.get(c, "#64748B") for c in summary.index]
-                summary.plot(kind="bar", ax=ax, color=bar_colors, edgecolor="#1E293B", linewidth=0.7)
-                ax.set_title("Predicted Class Counts", fontweight="bold")
-                ax.set_xlabel("Class")
-                ax.set_ylabel("Count")
-                ax.tick_params(axis="x", rotation=18)
-                ax.grid(axis="y", linestyle="--", alpha=0.35)
-                fig.tight_layout()
-                st.pyplot(fig)
-                plt.close(fig)
+        fig, ax = plt.subplots()
+        summary.plot(kind='bar', ax=ax, edgecolor='black')
 
-            with col_table:
-                st.markdown("#### Detailed Predictions & Export")
-                st.dataframe(results_df, use_container_width=True, hide_index=True)
-                csv_bytes = results_df.to_csv(index=False).encode("utf-8")
-                st.download_button(
-                    label="⬇️ Download Batch Predictions (CSV)",
-                    data=csv_bytes,
-                    file_name="alzheimers_batch_predictions.csv",
-                    mime="text/csv",
-                    type="primary",
-                    use_container_width=True,
-                )
+        ax.set_title("Prediction Summary")
+        ax.set_xlabel("Class")
+        ax.set_ylabel("Count")
 
-            st.divider()
-            st.markdown("#### Image Previews")
-            cols_per_row = 4
-            for start in range(0, len(previews), cols_per_row):
-                row_items = previews[start : start + cols_per_row]
-                cols = st.columns(cols_per_row)
-                for col, (fname, img, label, conf) in zip(cols, row_items):
-                    with col:
-                        st.image(img, caption=fname, use_container_width=True)
-                        color = CLASS_COLORS[label]
-                        st.markdown(
-                            f"<div style='text-align:center; font-size:0.86rem; font-weight:600; color:{color};'>"
-                            f"{label} ({conf:.1f}%)</div>",
-                            unsafe_allow_html=True,
-                        )
-    else:
-        st.info("Upload one or more brain MRI images to run batch classification and export results to CSV.")
+        st.pyplot(fig)
 
 
-# ---------------- MODE 3: CSV ANALYSIS ----------------
-else:
-    st.subheader("Exploratory CSV Data Analysis")
-    csv_file = st.file_uploader(
-        "Upload a tabular CSV dataset",
-        type=["csv"],
-        key="csv_uploader",
-    )
-
-    if csv_file is not None:
-        try:
-            df = pd.read_csv(csv_file)
-        except Exception as exc:
-            st.error(f"Could not read CSV file `{csv_file.name}`: {exc}")
-            st.stop()
-
-        if df.empty:
-            st.warning("The uploaded CSV file contains no rows.")
-            st.stop()
-
-        numeric_cols = [
-            col
-            for col in df.select_dtypes(include=np.number).columns
-            if "id" not in col.lower()
-        ]
-
-        k1, k2, k3, k4 = st.columns(4)
-        k1.metric("Rows", f"{len(df):,}")
-        k2.metric("Columns", f"{df.shape[1]:,}")
-        k3.metric("Numeric Features", len(numeric_cols))
-        k4.metric("Missing Cells", f"{int(df.isna().sum().sum()):,}")
-
-        st.markdown("#### Data Preview")
-        st.dataframe(df.head(20), use_container_width=True)
-
-        if not numeric_cols:
-            st.warning("No numeric columns (excluding ID columns) were found to visualize.")
-            st.stop()
-
-        with st.expander("Summary Statistics"):
-            st.dataframe(df[numeric_cols].describe().T.round(3), use_container_width=True)
-
-        st.divider()
-        selected_col = st.selectbox("Select Numeric Column to Visualize", numeric_cols)
-        series = df[selected_col].dropna()
-
-        if series.empty:
-            st.warning(f"Column `{selected_col}` contains only missing values.")
-            st.stop()
-
-        s1, s2, s3, s4 = st.columns(4)
-        s1.metric("Mean", f"{series.mean():.2f}")
-        s2.metric("Median", f"{series.median():.2f}")
-        s3.metric("Std Dev", f"{series.std():.2f}" if len(series) > 1 else "0.00")
-        s4.metric("Valid Count", f"{len(series):,}")
-
-        c_left, c_right = st.columns(2, gap="large")
-        with c_left:
-            st.markdown(f"#### Distribution of `{selected_col}`")
-            fig, ax = plt.subplots(figsize=(6.0, 4.0))
-            ax.hist(series, bins=min(20, max(5, series.nunique())), color="#2563EB", edgecolor="#1E293B", alpha=0.85)
-            ax.set_title(f"{selected_col} Histogram", fontweight="bold")
-            ax.set_xlabel(selected_col)
-            ax.set_ylabel("Frequency")
-            ax.grid(axis="y", linestyle="--", alpha=0.35)
-            fig.tight_layout()
-            st.pyplot(fig)
-            plt.close(fig)
-
-        with c_right:
-            st.markdown(f"#### Boxplot of `{selected_col}`")
-            fig2, ax2 = plt.subplots(figsize=(6.0, 4.0))
-            ax2.boxplot(
-                series,
-                vert=True,
-                patch_artist=True,
-                boxprops=dict(facecolor="#93C5FD", edgecolor="#1E3A8A"),
-                medianprops=dict(color="#DC2626", linewidth=2),
-            )
-            ax2.set_title(f"{selected_col} Boxplot", fontweight="bold")
-            ax2.set_ylabel(selected_col)
-            ax2.grid(axis="y", linestyle="--", alpha=0.35)
-            fig2.tight_layout()
-            st.pyplot(fig2)
-            plt.close(fig2)
-
-        if len(numeric_cols) > 1:
-            st.divider()
-            st.markdown("#### Feature Correlation Heatmap")
-            fig3, ax3 = plt.subplots(figsize=(10, 6.8))
-            corr = df[numeric_cols].corr()
-            sns.heatmap(
-                corr,
-                ax=ax3,
-                cmap="coolwarm",
-                center=0,
-                square=True,
-                annot=len(numeric_cols) <= 12,
-                fmt=".2f",
-                cbar=True,
-                linewidths=0.5,
-            )
-            ax3.set_title("Feature Correlation Heatmap", fontweight="bold")
-            fig3.tight_layout()
-            st.pyplot(fig3)
-            plt.close(fig3)
-    else:
-        st.info("Upload a `.csv` file to preview statistics, distributions, boxplots, and correlation heatmaps.")
 
 
-# ---------------- FOOTER ----------------
-st.markdown(
-    """
-    <div class="footer-note">
-        Alzheimer's Disease Detection System &nbsp;|&nbsp; Educational &amp; Research Prototype Only (Not for Clinical Diagnosis)
-        &nbsp;|&nbsp; Built with TensorFlow, Keras &amp; Streamlit
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+#fully working code
+# import streamlit as st
+# import tensorflow as tf
+# from keras.models import load_model
+# from PIL import Image
+# import numpy as np
+# import pandas as pd
+# import matplotlib.pyplot as plt
+# import os
+
+# # Load the pre-trained model
+# model = load_model('model.h5')
+# IMG_SIZE = (128, 128)
+
+# # Custom CSS
+# st.markdown(
+#     """
+#     <style>
+#     .title {
+#         margin-top:0px;
+#         color: #FF5733;
+#         font-size: 40px;
+#         font-weight: bold;
+#         text-align: center;
+#         margin-bottom: 10px;
+#     }
+#     .text {
+#         color: #EFA18A;
+#         font-size: 20px;
+#         font-weight: italic;
+#         text-align: center;
+#         margin-bottom: 20px;
+#     }
+#     .prediction {
+#         color: #FF5733;
+#         font-size: 24px;
+#         font-weight: bold;
+#         margin-bottom: 10px;
+#         text-align: center;
+#     }
+#     </style>
+#     """,
+#     unsafe_allow_html=True
+# )
+
+# # Title
+# st.markdown("<h1 class='title'>Alzheimer's Disease Prediction</h1>", unsafe_allow_html=True)
+# st.markdown("<h1 class='text'>Alzheimer's Disease Prediction is a web application that utilizes a pre-trained deep learning model to predict the presence of Alzheimer's disease based on uploaded brain MRI images.</h1>", unsafe_allow_html=True)
+
+# st.sidebar.title("Upload Image")
+# st.sidebar.markdown("Please upload an image.")
+
+
+# def preprocess_image(image):
+#     img = image.convert('RGB')
+#     img = img.resize((128, 128))
+#     img_array = np.array(img)
+#     img_array = np.expand_dims(img_array, axis=0)
+#     return img_array
+
+
+# def predict(image):
+#     img_array = preprocess_image(image)
+#     prediction = model.predict(img_array)
+#     predicted_idx = np.argmax(prediction, axis=1)[0]
+#     return predicted_idx
+
+
+# upload_option = st.sidebar.radio("Upload Option", ["Upload Files", "Upload Folder Path", "Upload CSV"])
+
+# if upload_option == "Upload Files":
+#     uploaded_files = st.sidebar.file_uploader(label="", type=['jpg', 'jpeg', 'png'], accept_multiple_files=True)
+
+#     if uploaded_files:
+#         cols_per_row = 3
+#         cols = st.columns(cols_per_row)
+#         class_labels = ['Mild_Demented', 'Moderate_Demented', 'Non_Demented', 'Very_Mild_Demented']
+
+#         for i, file in enumerate(uploaded_files):
+#             image = Image.open(file)
+#             name = file.name
+#             predicted_idx = predict(image)
+#             predicted_label = class_labels[predicted_idx]
+
+#             with cols[i % cols_per_row]:
+#                 st.image(image, caption=name, width=200)
+#                 st.markdown(f"<p class='prediction'>{predicted_label}</p>", unsafe_allow_html=True)
+#     else:
+#         st.sidebar.write("Please upload one or more images.")
+
+# elif upload_option == "Upload Folder Path":
+#     folder_path = st.sidebar.text_input("Enter folder path (e.g. C:/Users/you/images)")
+
+#     if folder_path:
+#         valid_ext = ['.jpg', '.jpeg', '.png']
+#         image_files = [
+#             os.path.join(folder_path, fname)
+#             for fname in os.listdir(folder_path)
+#             if os.path.splitext(fname)[1].lower() in valid_ext
+#         ]
+
+#         if image_files:
+#             cols_per_row = 3
+#             cols = st.columns(cols_per_row)
+#             class_labels = ['Mild_Demented', 'Moderate_Demented', 'Non_Demented', 'Very_Mild_Demented']
+
+#             for i, filepath in enumerate(image_files):
+#                 image = Image.open(filepath)
+#                 name = os.path.basename(filepath)
+#                 predicted_idx = predict(image)
+#                 predicted_label = class_labels[predicted_idx]
+
+#                 with cols[i % cols_per_row]:
+#                     st.image(image, caption=name, width=200)
+#                     st.markdown(f"<p class='prediction'>{predicted_label}</p>", unsafe_allow_html=True)
+#         else:
+#             st.warning("No images found in the folder.")
+#     else:
+#         st.sidebar.write("Please enter a folder path.")
+
+# elif upload_option == "Upload CSV":
+#     csv_file = st.sidebar.file_uploader("Upload CSV file", type=['csv'])
+
+#     if csv_file is not None:
+#         df = pd.read_csv(csv_file)
+#         st.subheader("CSV Data Preview")
+#         st.dataframe(df)
+
+#         st.subheader("Graphical Representation")
+
+#         if 'label' in df.columns or 'prediction' in df.columns:
+#             col = 'label' if 'label' in df.columns else 'prediction'
+#             counts = df[col].value_counts()
+#             colors = ['#FF5733', '#FFA07A', '#FFD700', '#90EE90']
+
+#             # Bar chart — full width
+#             st.markdown("#### Bar Chart")
+#             fig1, ax1 = plt.subplots(figsize=(10, 5))
+#             ax1.bar(counts.index, counts.values, color=colors[:len(counts)])
+#             ax1.set_title("Class Distribution – Bar Chart", fontsize=16, fontweight='bold')
+#             ax1.set_xlabel("Class", fontsize=13)
+#             ax1.set_ylabel("Count", fontsize=13)
+#             ax1.tick_params(axis='x', rotation=15, labelsize=11)
+#             ax1.tick_params(axis='y', labelsize=11)
+#             plt.tight_layout()
+#             st.pyplot(fig1)
+
+#             # Pie + Horizontal bar side by side
+#             st.markdown("#### Pie Chart & Horizontal Bar Chart")
+#             fig2, axes2 = plt.subplots(1, 2, figsize=(14, 6))
+
+#             axes2[0].pie(counts.values, labels=counts.index, autopct='%1.1f%%',
+#                          colors=colors[:len(counts)], textprops={'fontsize': 12})
+#             axes2[0].set_title("Pie Chart", fontsize=15, fontweight='bold')
+
+#             axes2[1].barh(counts.index, counts.values, color=colors[:len(counts)])
+#             axes2[1].set_title("Horizontal Bar Chart", fontsize=15, fontweight='bold')
+#             axes2[1].set_xlabel("Count", fontsize=13)
+#             axes2[1].tick_params(axis='y', labelsize=11)
+#             axes2[1].tick_params(axis='x', labelsize=11)
+
+#             plt.tight_layout()
+#             st.pyplot(fig2)
+
+#         else:
+#             numeric_cols = df.select_dtypes(include='number').columns.tolist()
+#             if numeric_cols:
+#                 # Show 2 charts per row so they stay large and readable
+#                 cols_per_row = 2
+#                 for row_start in range(0, len(numeric_cols), cols_per_row):
+#                     batch = numeric_cols[row_start:row_start + cols_per_row]
+#                     fig, axes = plt.subplots(1, len(batch), figsize=(8 * len(batch), 5))
+#                     if len(batch) == 1:
+#                         axes = [axes]
+#                     for ax, col in zip(axes, batch):
+#                         ax.hist(df[col], bins=20, color='#FF5733', edgecolor='black')
+#                         ax.set_title(f"Distribution of {col}", fontsize=14, fontweight='bold')
+#                         ax.set_xlabel(col, fontsize=12)
+#                         ax.set_ylabel("Frequency", fontsize=12)
+#                         ax.tick_params(labelsize=11)
+#                     plt.tight_layout()
+#                     st.pyplot(fig)
+#             else:
+#                 st.warning("No numeric or label columns found to plot.")
+#     else:
+#         st.sidebar.write("Please upload a CSV file.")
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# # import streamlit as st
+# # import tensorflow as tf
+# # from keras.models import load_model
+# # from PIL import Image
+# # import numpy as np
+# # import pandas as pd
+# # import matplotlib.pyplot as plt
+
+# # # Load the pre-trained model
+# # model = load_model('model.h5')
+# # # Define the image size for model input
+# # IMG_SIZE = (128, 128)
+
+# # # Set the app title and sidebar
+# # # Add custom CSS for aesthetics
+# # st.markdown(
+# #     """
+# #     <style>
+# #     .title {
+# #         margin-top:0px;
+# #         color: #FF5733; /* Coral */
+# #         font-size: 40px;
+# #         font-weight: bold;
+# #         text-align: center;
+# #         margin-bottom: 10px;
+# #     }
+    
+# #     .text {
+# #         color: #EFA18A; /* Slate Gray */
+# #         font-size: 20px;
+# #         font-weight: italic;
+# #         text-align: center;
+# #         margin-bottom: 20px;
+# #     }
+    
+# #     .uploaded-image {
+# #         width: 100%;
+# #         max-width: 500px;
+# #         margin-bottom: 20px;
+# #         border-radius: 10px;
+# #         box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+# #     }
+    
+# #     .prediction {
+# #         color: #FF5733; /* Coral */
+# #         font-size: 24px;
+# #         font-weight: bold;
+# #         margin-bottom: 10px;
+# #         text-align: center;
+# #     }
+    
+# #     .confidence {
+# #         color: #FF5600; /* Coral */
+# #         font-size: 18px;
+# #         margin-bottom: 20px;
+# #         text-align: center;
+# #     }
+# #     </style>
+# #     """,
+# #     unsafe_allow_html=True
+# # )
+
+# # #st.set_option('deprecation.showPyplotGlobalUse', False)
+
+# # # Display the title
+# # st.markdown("<h1 class='title'>Alzheimer's Disease Prediction</h1>", unsafe_allow_html=True)
+# # st.markdown("<h1 class='text'>Alzheimer's Disease Prediction is a web application that utilizes a pre-trained deep learning model to predict the presence of Alzheimer's disease based on uploaded brain ultrasound images. Users can upload an image through the sidebar and the app will process the image using the trained model.</h1>", unsafe_allow_html=True)
+
+# # st.sidebar.title("Upload Image")
+# # st.sidebar.markdown("Please upload an image.")
+
+
+# # # def preprocess_image(image):
+# # #     # plt.imsave('image2.jpg', image)
+# # #     img_array = np.array(image)
+# # #     rgb_image = np.repeat(img_array[:, :, np.newaxis], 3, axis=2)
+# # #     img = Image.fromarray(img_array.astype('uint8'))
+
+
+# # #     # img.save('output1.jpg')  # Save the image to a file
+
+# # #     img_array = np.expand_dims(rgb_image, axis=0)
+# # #     return img_array
+
+
+# # def preprocess_image(image):
+# #     img = image.convert('RGB')
+# #     img = img.resize((128, 128))
+# #     img_array = np.array(img)
+# #     img_array = np.expand_dims(img_array, axis=0)
+# #     return img_array
+
+
+
+# # def predict(image):
+# #     img_array = preprocess_image(image)
+# #     prediction = model.predict(img_array)
+# #     # print(prediction)
+# #     predicted_idx = np.argmax(prediction, axis=1)[0]
+# #     return predicted_idx
+
+# # # Display the file uploader
+# # #uploaded_file = st.sidebar.file_uploader(label="", type=['jpg', 'jpeg', 'png'])
+
+# # upload_option = st.sidebar.radio("Upload Option", ["Upload Files", "Upload Folder Path", "Upload CSV"])
+
+# # if upload_option == "Upload CSV":
+# #     csv_file = st.sidebar.file_uploader("Upload CSV file", type=['csv'])
+# #     if csv_file is not None:
+# #         df = pd.read_csv(csv_file)
+# #         st.subheader("CSV Data Preview")
+# #         st.dataframe(df)
+
+# #         st.subheader("Graphical Representation")
+
+# #         # Count plot of predictions/labels
+# #         if 'label' in df.columns or 'prediction' in df.columns:
+# #             col = 'label' if 'label' in df.columns else 'prediction'
+# #             counts = df[col].value_counts()
+# #             fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+
+# #             # Bar chart
+# #             axes[0].bar(counts.index, counts.values, color=['#FF5733','#FFA07A','#FFD700','#90EE90'])
+# #             axes[0].set_title("Bar Chart")
+# #             axes[0].set_xlabel("Class")
+# #             axes[0].set_ylabel("Count")
+# #             axes[0].tick_params(axis='x', rotation=15)
+
+# #             # Pie chart
+# #             axes[1].pie(counts.values, labels=counts.index, autopct='%1.1f%%',
+# #                        colors=['#FF5733','#FFA07A','#FFD700','#90EE90'])
+# #             axes[1].set_title("Pie Chart")
+
+# #             # Horizontal bar chart
+# #             axes[2].barh(counts.index, counts.values, color=['#FF5733','#FFA07A','#FFD700','#90EE90'])
+# #             axes[2].set_title("Horizontal Bar Chart")
+# #             axes[2].set_xlabel("Count")
+
+# #             plt.tight_layout()
+# #             st.pyplot(fig)
+
+# #         else:
+# #             # If no label column, plot all numeric columns
+# #             numeric_cols = df.select_dtypes(include='number').columns.tolist()
+# #             if numeric_cols:
+# #                 fig, axes = plt.subplots(1, len(numeric_cols), figsize=(6 * len(numeric_cols), 5))
+# #                 if len(numeric_cols) == 1:
+# #                     axes = [axes]
+# #                 for ax, col in zip(axes, numeric_cols):
+# #                     ax.hist(df[col], bins=20, color='#FF5733', edgecolor='black')
+# #                     ax.set_title(f"Distribution of {col}")
+# #                     ax.set_xlabel(col)
+# #                     ax.set_ylabel("Frequency")
+# #                 plt.tight_layout()
+# #                 st.pyplot(fig)
+# #             else:
+# #                 st.warning("No numeric or label columns found to plot.")
+# #     else:
+# #         st.sidebar.write("Please upload a CSV file.")
+
+
+# # # Make predictions and display the result
+# # # if uploaded_file is not None:
+# # #     image = Image.open(uploaded_file)
+# # #     st.image(image, caption='Uploaded Image', use_column_width=True)
+    
+# # #     predicted_idx = predict(image)
+    
+# # #     class_labels = ['Mild_Demented', 'Moderate_Demented', 'Non_Demented', 'Very_Mild_Demented']
+# # #     predicted_label = class_labels[predicted_idx]
+
+# # #     st.markdown(f"<p class='prediction'>Prediction: {predicted_label}</p>", unsafe_allow_html=True)
+
+# # # else:
+# # #     st.sidebar.write("Please upload an image.")
+
+# # if uploaded_file:
+# #     cols_per_row = 3  # number of images per row
+# #     cols = st.columns(cols_per_row)
+# #     class_labels = ['Mild_Demented', 'Moderate_Demented', 'Non_Demented', 'Very_Mild_Demented']
+
+# #     for i, file in enumerate(uploaded_file):
+# #         if isinstance(file, str):
+# #             image = Image.open(file)
+# #             name = os.path.basename(file)
+# #         else:
+# #             image = Image.open(file)
+# #             name = file.name
+
+# #         predicted_idx = predict(image)
+# #         predicted_label = class_labels[predicted_idx]
+
+# #         with cols[i % cols_per_row]:
+# #             # st.image(image, caption=name, use_column_width=True)
+# #             st.image(image, caption=name, width=200)
+# #             st.markdown(f"<p class='prediction'>{predicted_label}</p>", unsafe_allow_html=True)
+# # else:
+# #     st.sidebar.write("Please upload images or enter a folder path.")
+
+

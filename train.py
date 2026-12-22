@@ -1,13 +1,10 @@
-import os
 import tensorflow as tf
 from tensorflow.keras.preprocessing.image import ImageDataGenerator
 from tensorflow.keras import layers, models
 
 # ---------------- PATH ----------------
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-train_dir = os.path.join(BASE_DIR, "dataset", "train")
-val_dir = os.path.join(BASE_DIR, "dataset", "test")
-model_output_path = os.path.join(BASE_DIR, "App", "model.h5")
+train_dir = "dataset/train"
+val_dir = "dataset/test"
 
 # ---------------- DATA ----------------
 train_gen = ImageDataGenerator(
@@ -37,8 +34,7 @@ print("Class Indices:", train_data.class_indices)
 
 # ---------------- MODEL ----------------
 model = models.Sequential([
-    layers.Input(shape=(128,128,3)),
-    layers.Conv2D(32, (3,3), activation='relu'),
+    layers.Conv2D(32, (3,3), activation='relu', input_shape=(128,128,3)),
     layers.MaxPooling2D(2,2),
 
     layers.Conv2D(64, (3,3), activation='relu'),
@@ -67,5 +63,5 @@ model.fit(
 )
 
 # ---------------- SAVE ----------------
-model.save(model_output_path)
-print(f"Model saved in {model_output_path}")
+model.save("App/model.h5")
+print("Model saved in App/model.h5")
