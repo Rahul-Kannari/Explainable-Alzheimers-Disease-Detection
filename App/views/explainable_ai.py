@@ -1,22 +1,32 @@
-﻿"""Explainable AI Lab: interactive Grad-CAM heatmap, colormap, opacity, contour & target class explorer."""
+"""Phase 2 Flagship Explainable AI Studio (dedicated dark imaging canvas, reset & expanded view)."""
 
 from __future__ import annotations
 
 import streamlit as st
 
 from components.charts import chart_probability_distribution
-from components.ui_cards import render_disclaimer_banner, render_info_banner, render_page_header
+from components.ui_cards import render_canvas_header, render_disclaimer_banner, render_info_banner, render_page_header
 from utils.constants import ALLOWED_EXTENSIONS, CLASSES, GRADCAM_COLORMAPS, GRADCAM_DISCLAIMER
 from utils.image_utils import build_side_by_side_comparison, image_to_png_bytes, validate_and_load_image
 from utils.model_utils import compute_gradcam_heatmap, predict_mri, render_gradcam_visuals
 
 
+def _reset_xai_controls(default_label: str) -> None:
+    st.session_state["xai_target_class"] = default_label
+    st.session_state["xai_opacity"] = 0.40
+    st.session_state["xai_cmap"] = "jet"
+    st.session_state["xai_contours"] = True
+    st.session_state["xai_thresh"] = 150
+    st.session_state["xai_split"] = 0.50
+    st.session_state["xai_expanded"] = False
+
+
 def render_explainable_ai(model, is_dark: bool) -> None:
     render_page_header(
-        "Model Interpretability",
-        "Explainable AI (Grad-CAM) Studio",
-        "Inspect which spatial regions influence App/model.h5 predictions across any target class "
-        "using interactive opacity, colormap, contour threshold, and side-by-side comparison controls.",
+        "Attribution & Interpretability Studio",
+        "Explainable AI Studio",
+        "Examine regions influencing App/model.h5 predictions across a dedicated dark imaging canvas "
+        "with adjustable opacity, colormaps, contour thresholds, target class selection, and expanded view.",
     )
 
     if model is None:
@@ -24,7 +34,7 @@ def render_explainable_ai(model, is_dark: bool) -> None:
         return
 
     uploaded = st.file_uploader(
-        "Upload an MRI image (or reuse the active scan from Single MRI Analysis)",
+        "Upload brain MRI scan (or reuse the active scan from Single MRI Analysis)",
         type=ALLOWED_EXTENSIONS,
         key="xai_uploader",
     )
@@ -40,11 +50,11 @@ def render_explainable_ai(model, is_dark: bool) -> None:
         meta = st.session_state.get("shared_meta")
 
     if img is None:
-        render_info_banner("Upload a brain MRI image above (or analyze one in Single MRI Analysis first) to explore interactive Grad-CAM visualizations.")
+        render_info_banner("Upload a JPG, JPEG, or PNG MRI scan above (or analyze one in Single MRI Analysis) to open the Grad-CAM Studio.")
         render_disclaimer_banner()
         return
 
-    # Cache CNN prediction per image signature so slider moves NEVER re-run model.predict()
+    # Cache CNN prediction per image so slider updates trigger zero repeated inference
     img_sig = f"{meta['name']}_{len(meta['raw_bytes'])}"
     if st.session_state.get("xai_pred_sig") != img_sig:
         with st.spinner("Running CNN prediction for Grad-CAM..."):
@@ -52,33 +62,44 @@ def render_explainable_ai(model, is_dark: bool) -> None:
         st.session_state["xai_pred_sig"] = img_sig
         st.session_state["xai_pred"] = pred
         st.session_state["xai_hm_cache"] = {}
+        _reset_xai_controls(pred["predicted_label"])
     pred = st.session_state["xai_pred"]
 
-    # Controls column + Visualization column
-    ctrl_col, vis_col = st.columns([1.0, 2.55])
-    with ctrl_col:
-        with st.container(border=True):
-            st.markdown("#### Grad-CAM Controls")
-            default_idx = pred["predicted_index"]
-            target_label = st.selectbox(
-                "Target Classification Class",
-                options=CLASSES,
-                index=default_idx,
-                help="Inspect regions influencing either the predicted class or any alternative class.",
-            )
-            target_idx = CLASSES.index(target_label)
-            alpha = st.slider("Heatmap Opacity", 0.05, 0.95, 0.40, 0.05)
-            cmap_name = st.selectbox("Colormap", options=GRADCAM_COLORMAPS, index=0)
-            show_contours = st.toggle("Show Contour Highlighting", value=True)
-            contour_thresh = st.slider("Contour Threshold (0–255)", 50, 240, 150, 5, disabled=not show_contours)
-            split_pos = st.slider("Comparison Split", 0.0, 1.0, 0.5, 0.05)
+    # Ensure defaults initialized cleanly
+    st.session_state.setdefault("xai_target_class", pred["predicted_label"])
+    st.session_state.setdefault("xai_opacity", 0.40)
+    st.session_state.setdefault("xai_cmap", "jet")
+    st.session_state.setdefault("xai_contours", True)
+    st.session_state.setdefault("xai_thresh", 150)
+    st.session_state.setdefault("xai_split", 0.50)
+    st.session_state.setdefault("xai_expanded", False)
 
-            st.caption(
-                f"Predicted: **{pred['predicted_label']}** ({pred['confidence']:.2f}%)\n\n"
-                f"Viewing attribution for: **{target_label}** ({pred['probabilities'][target_label]*100:.2f}%)"
-            )
+    # Compact interactive control toolbar
+    with st.container(border=True):
+        c1, c2, c3, c4, c5 = st.columns([1.3, 1.0, 0.9, 1.0, 0.8])
+        with c1:
+            target_label = st.selectbox("Target Class", options=CLASSES, key="xai_target_class")
+        with c2:
+            alpha = st.slider("Heatmap Opacity", 0.05, 0.95, step=0.05, key="xai_opacity")
+        with c3:
+            cmap_name = st.selectbox("Colormap", options=GRADCAM_COLORMAPS, key="xai_cmap")
+        with c4:
+            contour_thresh = st.slider("Contour Threshold", 50, 240, step=5, key="xai_thresh", disabled=not st.session_state["xai_contours"])
+        with c5:
+            show_contours = st.toggle("Contours", key="xai_contours")
 
-    # Cache heatmap per (image, target_class) so colormap/opacity/threshold updates are instant!
+        a1, a2, a3, _ = st.columns([1.3, 0.9, 0.9, 1.9])
+        with a1:
+            split_pos = st.slider("Split Divider", 0.0, 1.0, step=0.05, key="xai_split")
+        with a2:
+            expanded = st.toggle("Expanded View", key="xai_expanded")
+        with a3:
+            if st.button("Reset Controls", width="stretch"):
+                _reset_xai_controls(pred["predicted_label"])
+                st.rerun()
+
+    # Cached heatmap per (image, target_class)
+    target_idx = CLASSES.index(target_label)
     hm_cache = st.session_state.setdefault("xai_hm_cache", {})
     if target_idx not in hm_cache:
         with st.spinner(f"Computing Grad-CAM for '{target_label}'..."):
@@ -86,55 +107,70 @@ def render_explainable_ai(model, is_dark: bool) -> None:
         hm_cache[target_idx] = (hm, last_conv, gerr)
     heatmap, last_conv, gerr = hm_cache[target_idx]
 
-    with vis_col:
-        if gerr or heatmap is None:
-            st.error(gerr or "Grad-CAM heatmap could not be computed.")
-            return
+    if gerr or heatmap is None:
+        st.error(gerr or "Grad-CAM heatmap could not be computed.")
+        return
 
-        visuals = render_gradcam_visuals(
-            img,
-            heatmap,
-            alpha=alpha,
-            colormap_name=cmap_name,
-            show_contours=show_contours,
-            contour_threshold=contour_thresh,
+    visuals = render_gradcam_visuals(
+        img,
+        heatmap,
+        alpha=alpha,
+        colormap_name=cmap_name,
+        show_contours=show_contours,
+        contour_threshold=contour_thresh,
+    )
+    active_overlay = visuals["contoured"] if show_contours else visuals["overlay"]
+
+    # Large Dark Imaging Canvas (side-by-side Original vs. Heatmap/Overlay, or Fullscreen Expanded View)
+    if expanded:
+        render_canvas_header(
+            f"Expanded Comparison Canvas • {target_label}",
+            f"Layer: {last_conv} | Opacity: {alpha:.2f} | Regions: {visuals['contour_count'] if show_contours else 0}",
         )
+        with st.container(border=True):
+            st.image(build_side_by_side_comparison(img.convert("RGB"), active_overlay, split_pos), width="stretch")
+    else:
+        left_c, right_c = st.columns(2, gap="medium")
+        with left_c:
+            render_canvas_header("Original Brain MRI", f"{meta['name']} • {meta['width']}×{meta['height']} px")
+            with st.container(border=True):
+                st.image(img.convert("RGB"), width="stretch")
+        with right_c:
+            render_canvas_header(
+                f"Grad-CAM Overlay • {target_label}",
+                f"Layer: {last_conv} | α={alpha:.2f} | {cmap_name}" + (f" | {visuals['contour_count']} contour(s)" if show_contours else ""),
+            )
+            with st.container(border=True):
+                st.image(active_overlay, width="stretch")
 
-        v1, v2, v3, v4 = st.columns(4)
-        v1.image(img.convert("RGB"), caption="1. Original MRI", width="stretch")
-        v2.image(visuals["heatmap_only"], caption=f"2. Heatmap ({cmap_name})", width="stretch")
-        v3.image(visuals["overlay"], caption=f"3. Superimposed (α={alpha:.2f})", width="stretch")
-        v4.image(
-            visuals["contoured"],
-            caption=f"4. Contours ({visuals['contour_count']} region(s))" if show_contours else "4. Contours Hidden",
+    st.markdown("")
+    bottom_l, bottom_m, bottom_r = st.columns([0.95, 0.95, 1.4], gap="medium")
+    with bottom_l:
+        render_canvas_header("Standalone Heatmap", f"Colormap: {cmap_name}")
+        with st.container(border=True):
+            st.image(visuals["heatmap_only"], width="stretch")
+    with bottom_m:
+        render_canvas_header("Interactive Split Wipe", f"Divider: {int(split_pos*100)}%")
+        with st.container(border=True):
+            st.image(build_side_by_side_comparison(img.convert("RGB"), active_overlay, split_pos), width="stretch")
+    with bottom_r:
+        st.plotly_chart(chart_probability_distribution(pred["probabilities"], is_dark=is_dark), width="stretch")
+        stem = meta["name"].rsplit(".", 1)[0]
+        dl1, dl2 = st.columns(2)
+        dl1.download_button(
+            "Download Heatmap (PNG)",
+            data=image_to_png_bytes(visuals["heatmap_only"]),
+            file_name=f"{stem}_gradcam_{target_label.replace(' ', '_').lower()}.png",
+            mime="image/png",
             width="stretch",
         )
-
-        comp_col, prob_col = st.columns([1.05, 1.15])
-        with comp_col:
-            wiped = build_side_by_side_comparison(img.convert("RGB"), visuals["contoured"], split_ratio=split_pos)
-            st.image(wiped, caption=f"Side-by-Side Split: Original vs. Contoured ({last_conv})", width="stretch")
-        with prob_col:
-            st.plotly_chart(chart_probability_distribution(pred["probabilities"], is_dark=is_dark), width="stretch")
-
-        stem = meta["name"].rsplit(".", 1)[0]
-        dl1, dl2, _ = st.columns([1.3, 1.4, 1.2])
-        with dl1:
-            st.download_button(
-                "Download Heatmap (PNG)",
-                data=image_to_png_bytes(visuals["heatmap_only"]),
-                file_name=f"{stem}_gradcam_{target_label.replace(' ', '_').lower()}.png",
-                mime="image/png",
-                width="stretch",
-            )
-        with dl2:
-            st.download_button(
-                "Download Overlay (PNG)",
-                data=image_to_png_bytes(visuals["contoured"]),
-                file_name=f"{stem}_overlay_{target_label.replace(' ', '_').lower()}.png",
-                mime="image/png",
-                width="stretch",
-            )
+        dl2.download_button(
+            "Download Overlay (PNG)",
+            data=image_to_png_bytes(active_overlay),
+            file_name=f"{stem}_overlay_{target_label.replace(' ', '_').lower()}.png",
+            mime="image/png",
+            width="stretch",
+        )
 
     render_info_banner(GRADCAM_DISCLAIMER)
     render_disclaimer_banner()

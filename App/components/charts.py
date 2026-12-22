@@ -128,7 +128,7 @@ def chart_confusion_matrix(cm: list[list[int]], normalized: bool = False, is_dar
         zmax = float(arr.max()) if arr.size else 1.0
 
     tv = get_plotly_template_vars(is_dark)
-    colorscale = "Teal" if is_dark else "Blues"
+    colorscale = tv["colorscale"]
     fig = go.Figure(
         data=go.Heatmap(
             z=z,
@@ -151,7 +151,12 @@ def chart_confusion_matrix(cm: list[list[int]], normalized: bool = False, is_dar
 
 
 def chart_per_class_metrics(per_class: dict[str, Any], is_dark: bool = False) -> go.Figure:
-    metrics = [("Precision", "precision", "#0284C7"), ("Recall", "recall", "#0D9488"), ("F1-Score", "f1_score", "#D97706")]
+    tv = get_plotly_template_vars(is_dark)
+    metrics = (
+        [("Precision", "precision", "#8B5CF6"), ("Recall", "recall", "#6366F1"), ("F1-Score", "f1_score", "#38BDF8")]
+        if is_dark
+        else [("Precision", "precision", "#2563EB"), ("Recall", "recall", "#0EA5E9"), ("F1-Score", "f1_score", "#0D9488")]
+    )
     fig = go.Figure()
     for label, key, color in metrics:
         vals = [per_class.get(c, {}).get(key, 0.0) * 100.0 for c in CLASSES]
@@ -166,7 +171,6 @@ def chart_per_class_metrics(per_class: dict[str, Any], is_dark: bool = False) ->
                 hovertemplate=f"<b>%{{x}}</b><br>{label}: %{{y:.2f}}%<extra></extra>",
             )
         )
-    tv = get_plotly_template_vars(is_dark)
     _base_layout(fig, is_dark, title="Per-Class Precision, Recall & F1-Score", height=375, top_margin=72)
     fig.update_layout(barmode="group", legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, font=dict(color=tv["font_color"])))
     fig.update_yaxes(title="Score (%)", range=[0, 118])
@@ -245,18 +249,20 @@ def chart_full_vs_dedup(full: dict[str, Any], dedup: dict[str, Any], xcheck: dic
                 hovertemplate="<b>%{x}</b><br>IDG: %{y:.2f}%<extra></extra>",
             )
         )
-    _base_layout(fig, is_dark, title="Evaluation Setting Comparison (App vs. Deduplicated vs. ImageDataGenerator)", height=340)
-    fig.update_layout(barmode="group", legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
+    tv = get_plotly_template_vars(is_dark)
+    _base_layout(fig, is_dark, title="Evaluation Setting Comparison (App vs. Deduplicated vs. ImageDataGenerator)", height=350, top_margin=72)
+    fig.update_layout(barmode="group", legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, font=dict(color=tv["font_color"])))
     fig.update_yaxes(title="Score (%)", range=[80, 102])
     return fig
 
 
 def chart_cnn_parameters(layers_info: list[dict[str, Any]], is_dark: bool = False) -> go.Figure:
     """Interactive log-scale bar chart of actual layer parameter counts from model.h5."""
+    tv = get_plotly_template_vars(is_dark)
     with_params = [l for l in layers_info if l.get("params", 0) > 0]
     names = [f"{l['name']} ({l['type']})" for l in with_params]
     params = [l["params"] for l in with_params]
-    colors = ["#0284C7" if "Conv" in l["type"] else "#0D9488" for l in with_params]
+    colors = [tv["accent"] if "Conv" in l["type"] else tv["teal"] for l in with_params]
     fig = go.Figure(
         go.Bar(
             x=names,

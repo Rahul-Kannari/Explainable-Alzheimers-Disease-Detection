@@ -7,7 +7,7 @@ from typing import Any
 
 import cv2
 import numpy as np
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageEnhance, UnidentifiedImageError
 
 from utils.constants import (
     ALLOWED_EXTENSIONS,
@@ -188,6 +188,16 @@ def apply_zoom(image: Image.Image, zoom_factor: float = 1.0) -> Image.Image:
     left = (w - crop_w) // 2
     top = (h - crop_h) // 2
     return image.crop((left, top, left + crop_w, top + crop_h)).resize((w, h), Image.BICUBIC)
+
+
+def apply_display_adjustments(image: Image.Image, brightness: float = 1.0, contrast: float = 1.0) -> Image.Image:
+    """Display-only brightness/contrast adjustment (never affects CNN inference input)."""
+    out = image.convert("RGB")
+    if abs(float(brightness) - 1.0) > 0.01:
+        out = ImageEnhance.Brightness(out).enhance(max(0.2, min(float(brightness), 2.5)))
+    if abs(float(contrast) - 1.0) > 0.01:
+        out = ImageEnhance.Contrast(out).enhance(max(0.2, min(float(contrast), 2.5)))
+    return out
 
 
 def image_to_png_bytes(image: Image.Image) -> bytes:

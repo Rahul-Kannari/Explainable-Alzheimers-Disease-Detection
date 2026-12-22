@@ -24,13 +24,37 @@ def render_page_header(kicker: str, title: str, description: str) -> None:
 
 
 def render_kpi_card(label: str, value: str, note: str = "", accent: str = "blue") -> None:
-    cls = "kpi-card teal" if accent == "teal" else "kpi-card"
+    cls = "kpi-card alt" if accent in ("teal", "alt", "indigo") else "kpi-card"
     st.markdown(
         f"""
         <div class="{cls}">
             <div class="kpi-label">{html.escape(label)}</div>
             <div class="kpi-value">{html.escape(value)}</div>
             <div class="kpi-note">{html.escape(note)}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_canvas_header(title: str, meta: str = "") -> None:
+    st.markdown(
+        f"""
+        <div class="canvas-header">
+            <span>{html.escape(title)}</span>
+            <span class="canvas-meta">{html.escape(meta)}</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_nav_tile(title: str, description: str) -> None:
+    st.markdown(
+        f"""
+        <div class="nav-tile">
+            <div class="nav-tile-title">{html.escape(title)}</div>
+            <div class="nav-tile-desc">{html.escape(description)}</div>
         </div>
         """,
         unsafe_allow_html=True,

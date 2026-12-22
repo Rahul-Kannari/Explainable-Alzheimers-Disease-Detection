@@ -646,25 +646,30 @@ flowchart LR
 
 ---
 
-# 10. Streamlit Application (Redesigned NeuroScan AI Console)
+# 10. Streamlit Application (NeuroScan AI — Phase 2 Dual-Theme Workstation)
 
-## 10.1 Seven-Page Interactive Dashboard
+## 10.1 Dual-Theme Design System (`App/styles/theme.py`)
 
-The redesigned **NeuroScan AI** interface replaces the original single-page layout with a cohesive, healthcare-inspired **7-page dashboard** featuring Inter typography, deep navy/blue/teal/white palette, **Light & Dark theme support**, and responsive desktop/tablet/mobile CSS:
+NeuroScan AI ships two independently crafted, cohesive visual themes toggled live from the collapsible sidebar (defaulting to the **Violet Dark Workstation**):
+- **Violet Dark Workstation:** Near-black obsidian canvas (`#08090F`), subtle purple ambient lighting, violet/indigo accents (`#8B5CF6`, `#6366F1`), dark diagnostic MRI viewport canvases (`#05060A`), thin hairline borders, compact toolbars, and high-contrast typography (`#F1F5F9` / `#CBD5E1`).
+- **Minimalist Blue Light Console:** Airy soft-white canvas (`#F6F8FC`), pure white rounded cards with layered subtle shadows, electric blue accents (`#2563EB`), generous whitespace, and large tight-tracked **`Plus Jakarta Sans` + `Inter`** typography.
+- **Dynamic Plotly Palettes (`App/components/charts.py`):** Charts automatically match `Purples` / violet-indigo in Dark Mode and `Blues` / electric-blue-teal in Light Mode with high-contrast legends, ticks, and colorbars.
 
-| Page (`App/views/`) | Key Features & Controls |
+## 10.2 Seven-Page Interactive Workstation
+
+| Page (`App/views/`) | Phase 2 Features & Interactive Controls |
 | :--- | :--- |
-| **1. Dashboard** (`dashboard.py`) | Dynamically loaded KPIs (`90.62%` accuracy, `90.65%` macro precision, `90.62%` macro recall, `90.58%` macro F1, `98.65%` macro ROC-AUC, `44,000` images, `3,305,156` params, `90.49%` deduplicated acc.), interactive Plotly dataset chart, model architecture summary, quick-access buttons, and session history table. |
-| **2. Single MRI Analysis** (`single_analysis.py`) | Drag-and-drop uploader (`jpg`, `jpeg`, `png`, max `15 MB`) with hardened validation (`validate_and_load_image`), file info metrics, `Analyze MRI` / `Reset Analysis`, progress bar, prediction result card + interactive 4-class Plotly probability chart, organized tabs (Key Views, Preprocessing Stages, Segmentation Masks, Grad-CAM & Contours, Compare & Zoom `1×–3×`, Downloads: JSON / CSV / PNG / PDF). |
+| **1. Dashboard** (`dashboard.py`) | Prominent dark-canvas MRI preview (active scan or verified `assets/pipeline_and_gradcam.png` reference), **New Analysis** & **Open Explainable AI Studio** CTAs, dynamically loaded verified KPIs (`90.62%` accuracy, `90.65%` macro precision, `90.62%` macro recall, `90.58%` macro F1, `98.65%` macro ROC-AUC), interactive **Workspace Modules** navigation cards, dataset distribution chart, and recent session analyses. |
+| **2. Single MRI Analysis** (`single_analysis.py`) | Dedicated **MRI Workstation** with large central dark viewport, **9-stage selector** (`Original MRI`, `Preprocessed (CLAHE)`, `Grayscale`, `Gaussian Blur`, `Otsu Threshold Mask`, `Morphological Mask`, `Brain Segmentation`, `Grad-CAM Heatmap`, `Contour Overlay`), working display-only toolbar (**Zoom `1.0×–3.0×`, Brightness `0.5–1.8`, Contrast `0.5–1.8`, Heatmap Opacity `0.05–0.95`, Contours toggle, Single Canvas / Split Compare**), zero-truncation scan metadata strip, compact prediction panel + 4-class Plotly probability chart, expandable preprocessing gallery, and **JSON / CSV / PNG / PDF** exports. |
 | **3. Batch MRI Analysis** (`batch_analysis.py`) | Multi-file drag-and-drop uploader, uploaded preview gallery, resilient error handling (skips corrupt/unsupported files cleanly), `Analyze All` with progress bar, search/filter/sort controls, classification cards with color badges, Plotly distribution chart, summary table, CSV & JSON exports. |
 | **4. Image Processing Lab** (`image_processing.py`) | Interactive sliders for Gaussian kernel (`3–11`), CLAHE clip limit (`0.5–8.0`), tile grid (`2–16`), morphological kernel (`3–9`), opening, extra erosion, and dilation iterations *(visualization only — never alters CNN input)*. |
-| **5. Explainable AI Studio** (`explainable_ai.py`) | Cached per-image & per-target-class Grad-CAM with target classification selector, opacity slider (`0.05–0.95`), colormap selector (`jet`, `turbo`, `viridis`, `inferno`, `plasma`, `magma`), contour toggle, threshold slider (`50–240`), split comparison, and PNG downloads. |
+| **5. Explainable AI Studio** (`explainable_ai.py`) | Flagship dark-canvas Grad-CAM Studio comparing **Original Brain MRI** vs. **Grad-CAM Overlay**, target classification selector, opacity slider (`0.05–0.95`), colormap selector (`jet`, `turbo`, `viridis`, `inferno`, `plasma`, `magma`), contour toggle, threshold slider (`50–240`), split divider, **Expanded View** toggle, working **Reset Controls** button, standalone heatmap + split-wipe cards, and PNG downloads. |
 | **6. Model Performance** (`model_performance.py`) | Dynamic KPI cards, interactive raw/normalized Plotly confusion matrix, live ROC curves (fallback to `assets/roc_curves.png`), per-class P/R/F1 chart, full vs. deduplicated vs. `ImageDataGenerator` comparison, dataset & MD5 leakage audit, live CNN layer table & log-scale parameter chart, and raw report viewer. |
 | **7. About Project** (`about.py`) | Clean expandable sections covering title, overview, objectives, methodology, stack, architecture, advantages, limitations, future enhancements, GitHub link, HealthCoder attribution, licensing, and disclaimer. |
 
 ## 10.2 Sidebar, Caching & Error Handling
 
-- **Sidebar:** Custom SVG brain emblem, active-highlighted radio navigation (`views/` avoids auto-duplicate links), Light/Dark toggle, live model status pill (`App/model.h5`), and session history reset.
+- **Sidebar:** Original geometric neuroscience SVG emblem, active-highlighted radio navigation (`views/` avoids auto-duplicate links), **Dark Workstation Theme** toggle, compact status pills (`Model Ready • App/model.h5`, active scan name), and session controls.
 - **Performance Caching:** `@st.cache_resource` caches `load_cnn_model()`, `get_last_conv_layer_name()`, and `build_gradcam_model()`. `@st.cache_data` caches evaluation reports and live ROC curves. `st.session_state` caches prediction results and per-class Grad-CAM heatmaps so slider adjustments trigger **zero** repeated model inference.
 - **Hardened Validation (`validate_and_load_image`):** Gracefully handles unsupported extensions, `0`-byte files, `>15 MB` uploads, corrupted bytes (`UnidentifiedImageError`/`OSError`), tiny (`<32 px`) or huge (`>4096 px`) dimensions, grayscale (`L`), and `RGBA` inputs with clear user-facing alerts.
 
@@ -1400,7 +1405,7 @@ python train.py
 | **Project Type** | Final College Demonstration Project (Academic / Research Prototype — Not Clinical) |
 | **Actual Model** | `App/model.h5` (`37.87 MB`, 3-block Sequential CNN, `3,305,156` trainable params, Keras `3.14.0` H5) |
 | **Final Tech Stack** | Python `3.13.3`, TensorFlow `2.21.0`, Keras `3.15.1`, OpenCV `4.12.0`, Streamlit `1.69.0`, Plotly `7.1.0`, `fpdf2` `2.8.7`, NumPy `2.2.6`, Pandas `2.2.3`, Matplotlib `3.10.3`, Seaborn `0.13.2`, Pillow `11.2.1`, Scikit-learn `1.9.0` |
-| **Implemented Features** | **NeuroScan AI** 7-page responsive Light/Dark dashboard (Dashboard, Single MRI Analysis, Batch MRI Analysis, Interactive Image Processing Lab, Explainable AI Studio, Model Performance, About Project) with original MRI view, grayscale, Gaussian blur, CLAHE, Otsu thresholding, morphology, brain segmentation, 4-class CNN (`App/model.h5`), Grad-CAM (`conv2d_2`) + red contours, zoom/split-compare, search/filter/sort batch, and JSON/CSV/PNG/PDF downloads |
+| **Implemented Features** | **NeuroScan AI Phase 2** dual-theme 7-page workstation (Violet Dark Workstation + Minimal Electric-Blue Light Console): Dashboard with MRI preview & nav cards, Single MRI Workstation (9-stage viewer, zoom/brightness/contrast/opacity/contours/split-compare toolbar, PDF/CSV/JSON/PNG downloads), Batch MRI Analysis, Image Processing Lab, Explainable AI Studio (`Reset Controls`, `Expanded View`, colormaps, target class), Model Performance, and About Project — all preserving exact `App/model.h5` CNN inference & Grad-CAM |
 | **Dataset Verified** | `44,000` `.jpg` images (`43,200` train + `800` test; `10,000` Mild, `10,000` Moderate, `12,800` Non, `11,200` Very Mild) |
 | **Actual Evaluation Results** | Full split (`n=800`): **90.62%** accuracy (`725/800`), **90.65%** macro precision, **90.62%** macro recall, **90.58%** macro F1, **0.9865** macro OvR ROC-AUC. Deduplicated (`n=789`): **90.49%** acc, **0.9862** ROC-AUC. `ImageDataGenerator` cross-check: **90.12%** acc. |
 | **Completion Status** | Complete, tested, minimally fixed, evaluated, and documented (zero retraining, original files/dataset preserved, no virtual environment created) |

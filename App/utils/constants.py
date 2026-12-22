@@ -48,13 +48,13 @@ MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
 MIN_IMAGE_DIM = 32
 MAX_IMAGE_DIM = 4096
 
-# Navigation items
+# Navigation items (Phase 2 workstation naming)
 NAV_ITEMS: list[tuple[str, str]] = [
     ("Dashboard", "layout-dashboard"),
     ("Single MRI Analysis", "scan"),
     ("Batch MRI Analysis", "layers"),
-    ("Image Processing", "sliders"),
-    ("Explainable AI", "eye"),
+    ("Image Processing Lab", "sliders"),
+    ("Explainable AI Studio", "eye"),
     ("Model Performance", "activity"),
     ("About Project", "info"),
 ]
@@ -63,7 +63,8 @@ NAV_ITEMS: list[tuple[str, str]] = [
 GRADCAM_COLORMAPS: list[str] = ["jet", "turbo", "viridis", "inferno", "plasma", "magma"]
 
 # Metadata
-PROJECT_TITLE = "Explainable Alzheimer's Disease Detection System"
+PROJECT_TITLE = "NeuroScan AI"
+PROJECT_SUBTITLE = "Explainable Alzheimer's Disease Detection"
 MODEL_NAME = "3-Block Sequential CNN (App/model.h5)"
 REPO_URL = "https://github.com/Rahul-Kannari/Explainable-Alzheimers-Disease-Detection"
 UPSTREAM_URL = "https://github.com/Nirmit1910/alzheimers-detection"
