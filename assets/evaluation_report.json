@@ -1,0 +1,87 @@
+{
+  "evaluation_dataset": "dataset/test",
+  "caveat": "dataset/test was used as validation_data during training in train.py; not an independent untouched hold-out test set.",
+  "samples": 800,
+  "correct": 721,
+  "test_loss": 0.229215,
+  "test_accuracy": 0.90125,
+  "roc_auc_per_class": {
+    "Mild Demented": 0.992767,
+    "Moderate Demented": 1.0,
+    "Non Demented": 0.978117,
+    "Very Mild Demented": 0.975525
+  },
+  "roc_auc_macro": 0.987287,
+  "roc_auc_micro": 0.990398,
+  "confusion_matrix": [
+    [
+      190,
+      0,
+      1,
+      9
+    ],
+    [
+      0,
+      200,
+      0,
+      0
+    ],
+    [
+      11,
+      0,
+      167,
+      22
+    ],
+    [
+      13,
+      0,
+      23,
+      164
+    ]
+  ],
+  "class_names": [
+    "Mild Demented",
+    "Moderate Demented",
+    "Non Demented",
+    "Very Mild Demented"
+  ],
+  "classification_report": {
+    "Mild Demented": {
+      "precision": 0.8878504672897196,
+      "recall": 0.95,
+      "f1-score": 0.9178743961352657,
+      "support": 200.0
+    },
+    "Moderate Demented": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 200.0
+    },
+    "Non Demented": {
+      "precision": 0.8743455497382199,
+      "recall": 0.835,
+      "f1-score": 0.8542199488491049,
+      "support": 200.0
+    },
+    "Very Mild Demented": {
+      "precision": 0.841025641025641,
+      "recall": 0.82,
+      "f1-score": 0.830379746835443,
+      "support": 200.0
+    },
+    "accuracy": 0.90125,
+    "macro avg": {
+      "precision": 0.9008054145133951,
+      "recall": 0.90125,
+      "f1-score": 0.9006185229549535,
+      "support": 800.0
+    },
+    "weighted avg": {
+      "precision": 0.9008054145133951,
+      "recall": 0.90125,
+      "f1-score": 0.9006185229549534,
+      "support": 800.0
+    }
+  }
+}

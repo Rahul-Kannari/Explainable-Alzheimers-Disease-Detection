@@ -1,0 +1,30 @@
+{
+  "device": "CPU",
+  "results": [
+    {
+      "batch_size": 16,
+      "images": 240,
+      "seconds": 5.036,
+      "img_per_sec": 47.65
+    },
+    {
+      "batch_size": 32,
+      "images": 480,
+      "seconds": 5.883,
+      "img_per_sec": 81.59
+    },
+    {
+      "batch_size": 64,
+      "images": 960,
+      "seconds": 8.777,
+      "img_per_sec": 109.38
+    },
+    {
+      "batch_size": 128,
+      "images": 1920,
+      "seconds": 19.47,
+      "img_per_sec": 98.61
+    }
+  ],
+  "best_batch_size": 64
+}

@@ -1,0 +1,59 @@
+# Large MRI datasets (keep locally; do not push ~400 MB images to GitHub)
+dataset/
+dataset_clean/
+*.zip
+
+# Local backups & duplicate model copies (keep locally; track only App/model_v2.keras & App/model.h5)
+local_backups/
+/model_v2.keras
+/model_v2.h5
+App/model_v2.h5
+*.tar
+*.tar.gz
+*.7z
+
+# Python cache & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+venv.bak/
+env.bak/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Logs & temporary files
+*.log
+*.tmp
+*.temp
+*.bak
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE & editor settings
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# Distribution / build artifacts
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
