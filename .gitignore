@@ -12,6 +12,8 @@ datasets/
 *.bak
 *.backup
 *_backup.*
+*_backup.py
+App/streamlit_app_backup.py
 *.h5.bak
 *.keras
 model_v2*

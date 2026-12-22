@@ -10,18 +10,35 @@ An interactive **Streamlit** web application for **4-class Alzheimer's disease s
 
 ## Features
 
-- **Original MRI Image Visualization** — Displays uploaded brain MRI scans in both single-image and batch modes.
-- **Grayscale Conversion** — Converts RGB MRI uploads to single-channel grayscale using OpenCV (`cv2.cvtColor`).
-- **Gaussian Blur Noise Reduction** — Applies a `5×5` Gaussian smoothing filter (`cv2.GaussianBlur`) to reduce high-frequency image noise.
-- **CLAHE Contrast Enhancement** — Enhances local tissue contrast using Contrast Limited Adaptive Histogram Equalization (`clipLimit=2.0`, `tileGridSize=(8, 8)`).
-- **Otsu Thresholding** — Automatically computes an optimal foreground/background threshold (`cv2.THRESH_BINARY + cv2.THRESH_OTSU`).
-- **Morphological Operations** — Cleans the binary mask via morphological opening (`3×3` kernel, 2 iterations) followed by dilation (`3×3` kernel, 1 iteration).
-- **Brain Segmentation** — Isolates the segmented brain region using `cv2.bitwise_and` with the cleaned morphological mask.
-- **4-Class CNN Classification** — Predicts one of four stages (`Mild Demented`, `Moderate Demented`, `Non Demented`, `Very Mild Demented`) with class confidence using `App/model.h5`.
-- **Grad-CAM Explainability** — Computes Gradient-weighted Class Activation Mapping from the last `Conv2D` layer (`conv2d_2`) using `tf.GradientTape`, overlaid with the Matplotlib `jet` colormap (`alpha=0.4`).
-- **Contour Highlighting** — Thresholds the Grad-CAM heatmap (`> 150`) and outlines the most influential regions in red via `cv2.findContours` and `cv2.drawContours`.
-- **Single & Multiple Image Prediction** — Supports single MRI inspection (`jpg`, `jpeg`, `png`) with confidence readout and multi-image batch inference with a class-distribution summary bar chart.
-- **Interactive Streamlit Interface** — Wide-layout web UI with cached model loading (`@st.cache_resource`).
+- **7-Page Medical Imaging Console (Light & Dark Themes)** — Modern navy/blue/teal Streamlit dashboard with collapsible sidebar navigation, Inter typography, responsive desktop/tablet/mobile layouts, model readiness status, and session controls:
+  - **Dashboard** — Dynamically loaded evaluation KPIs (`90.62%` accuracy, `90.65%` macro precision, `90.62%` macro recall, `90.58%` macro F1, `98.65%` macro ROC-AUC, `44,000` images, `3,305,156` parameters), interactive dataset distribution chart, model overview, quick-access buttons, and session history.
+  - **Single MRI Analysis** — Drag-and-drop upload (`jpg`, `jpeg`, `png`, validated for size, format, dimensions & corruption), file metadata, progress indicator, reset button, organized tabs for all preprocessing/segmentation/Grad-CAM stages, interactive split-wipe comparison & zoom (`1×–3×`), prediction result card with 4-class Plotly probability chart, and **JSON / CSV / PNG / PDF** exports.
+  - **Batch MRI Analysis** — Multi-file upload, preview gallery, resilient error handling (skips corrupt files cleanly), progress bar, search/filter/sort controls, classification cards with badges, Plotly class-distribution chart, summary table, CSV export, and JSON research summary.
+  - **Interactive Image Processing Lab** — Live tuning sliders for Gaussian blur kernel, CLAHE `clipLimit` & `tileGridSize`, morphological kernel, opening, erosion, and dilation iterations *(visualization only — never alters the verified CNN inference pipeline)*.
+  - **Explainable AI (Grad-CAM) Studio** — Interactive target-class selector, opacity slider, colormap selector (`jet`, `turbo`, `viridis`, `inferno`, `plasma`, `magma`), contour toggle, contour threshold slider (`50–240`), split comparison, and heatmap/overlay PNG downloads *(inference & Grad-CAM cached in `st.session_state`)*.
+  - **Model Performance Dashboard** — Dynamic KPI cards, interactive Plotly confusion matrix (raw & row-normalized), live multi-class ROC curves (falls back to `assets/roc_curves.png` if `dataset/test` is absent), per-class metrics, full vs. deduplicated vs. `ImageDataGenerator` comparison, dataset leakage audit, CNN parameter chart, and raw report viewer.
+  - **About Project** — Expandable sections covering methodology, architecture, stack, limitations, future enhancements, upstream attribution, licensing, and disclaimers.
+- **Core ML & Computer Vision Pipeline (Preserved Unchanged)** — Grayscale conversion, `5×5` Gaussian blur, CLAHE (`2.0`, `8×8`), Otsu thresholding, morphological opening (`×2`) + dilation (`×1`), bitwise-AND brain segmentation, exact RGB → `128×128` → `/ 255.0` 4-class CNN classification (`App/model.h5`), Grad-CAM on `conv2d_2` with safe zero-max guard, and red contour highlighting (`> 150`).
+
+---
+
+## Dashboard Screenshots
+
+| Dashboard (Light Mode) | Dashboard (Dark Mode) |
+| :---: | :---: |
+| ![Dashboard Light Mode](screenshots/dashboard_light_desktop.png) | ![Dashboard Dark Mode](screenshots/dashboard_dark_desktop.png) |
+
+| Single MRI Analysis | Explainable AI (Grad-CAM) Studio |
+| :---: | :---: |
+| ![Single MRI Analysis](screenshots/single_mri_analysis.png) | ![Explainable AI Studio](screenshots/explainable_ai_studio.png) |
+
+| Image Processing Lab | Model Performance Dashboard |
+| :---: | :---: |
+| ![Image Processing Lab](screenshots/image_processing_lab.png) | ![Model Performance Dashboard](screenshots/model_performance_light.png) |
+
+| Mobile Responsive View (`390×844`) | About Project |
+| :---: | :---: |
+| ![Mobile Dashboard](screenshots/dashboard_light_mobile.png) | ![About Project](screenshots/about_project.png) |
 
 ---
 
@@ -124,10 +141,32 @@ Generated by running `python evaluate.py` directly on the bundled **`App/model.h
 
 ```text
 Explainable-Alzheimers-Disease-Detection/
+├── .streamlit/
+│   └── config.toml                   # Base Streamlit theme & server configuration
 ├── App/
-│   ├── model.h5                      # Actual trained 4-class CNN model (37.87 MB)
-│   ├── requirements.txt              # Verified Python dependencies
-│   └── streamlit_app.py              # Interactive Streamlit demo (preprocessing, segmentation, CNN, Grad-CAM)
+│   ├── components/
+│   │   ├── charts.py                 # Interactive Plotly charts (Light/Dark aware)
+│   │   └── ui_cards.py               # KPI, prediction, info & disclaimer card helpers
+│   ├── styles/
+│   │   └── theme.py                  # Inter font, Light/Dark CSS variables & responsive styles
+│   ├── utils/
+│   │   ├── constants.py              # Exact class mapping, colors, limits & disclaimers
+│   │   ├── image_utils.py            # Validation, OpenCV pipeline, zoom & split-compare
+│   │   ├── metrics_utils.py          # Dynamic JSON/TXT report loader & live ROC helper
+│   │   ├── model_utils.py            # Cached model.h5 loader, inference & Grad-CAM engine
+│   │   └── report_utils.py           # JSON, CSV & fpdf2 PDF research report exporters
+│   ├── views/                        # 7 interactive dashboard pages (avoids auto-sidebar dupes)
+│   │   ├── about.py
+│   │   ├── batch_analysis.py
+│   │   ├── dashboard.py
+│   │   ├── explainable_ai.py
+│   │   ├── image_processing.py
+│   │   ├── model_performance.py
+│   │   └── single_analysis.py
+│   ├── model.h5                      # Untouched actual trained 4-class CNN model (37.87 MB)
+│   ├── requirements.txt              # Verified Python dependencies (incl. plotly, fpdf2)
+│   ├── streamlit_app.py              # Main Streamlit dashboard entry point
+│   └── streamlit_app_backup.py       # Preserved backup of the original Streamlit app
 ├── assets/
 │   ├── classification_metrics.png    # Per-class precision, recall, F1 bar chart
 │   ├── classification_report.txt     # Text evaluation & leakage-check report
@@ -135,7 +174,9 @@ Explainable-Alzheimers-Disease-Detection/
 │   ├── evaluation_report.json        # Structured evaluation metrics & dataset diagnostics
 │   ├── pipeline_and_gradcam.png      # Real 4-class end-to-end pipeline & Grad-CAM samples
 │   └── roc_curves.png                # One-vs-Rest multi-class ROC curves
+├── screenshots/                      # Live rendered dashboard screenshots (desktop & mobile)
 ├── .gitignore                        # Excludes datasets, archives, caches, secrets, backups
+├── COMPLETE_PROJECT_DOCUMENTATION.md # Full 22-section analysis, diagrams & 105 Viva Q&As
 ├── evaluate.py                       # Reproducible evaluation script (no retraining)
 ├── README.md                         # Project documentation
 └── train.py                          # Original CNN training script
